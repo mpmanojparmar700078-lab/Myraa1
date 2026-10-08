@@ -231,7 +231,9 @@ class RecentRequestContext(
     }
 
     fun formatLastExecutionReport(): String {
-        val last = getLastRequest() ?: return "हाल ही में कोई एक्शन निष्पादित नहीं किया गया है।"
+        val last = getLastRequest() ?: return getLastStructuredRecord()?.let { rec ->
+            "पिछले एक्शन (${rec.parsedCommand.targetApp ?: "टास्क"}) का स्टेटस: ${rec.executionStatus}। सत्यापन: ${if (rec.verificationResult) "सफल" else "अधूरा/सत्यापित नहीं"}।"
+        } ?: "हाल ही में कोई एक्शन निष्पादित नहीं किया गया है।"
 
         if (last.tasks.size > 1) {
             val sb = StringBuilder("आपके पिछले अनुरोध में ${last.tasks.size} काम थे:\n")

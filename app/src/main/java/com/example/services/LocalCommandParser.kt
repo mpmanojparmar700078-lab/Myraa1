@@ -269,9 +269,13 @@ class LocalCommandParser {
         }
 
         val failurePhrases = listOf(
-            "nahi hua", "kuch nahi hua", "ye nahi hua", "fail hua", "fail ho gaya",
-            "kaam nahi hua", "nahi chala", "video nahi chala", "chala nahi",
-            "kuch bhi nahi hua", "not working", "didn't work", "failed",
+            "nahi hua", "nhi hua", "kuch nahi hua", "kuch nhi hua", "ye nahi hua", "ye nhi hua",
+            "yeh nahi hua", "yeh nhi hua", "fail hua", "fail ho gaya", "fail ho gya",
+            "kaam nahi hua", "kaam nhi hua", "kaam nahi kiya", "kaam nhi kiya", "kaam nahi kar raha", "kaam nhi kar raha",
+            "nahi chala", "nhi chala", "video nahi chala", "video nhi chala", "video play nahi hua", "video play nhi hua",
+            "play nahi hua", "play nhi hua", "chala nahi", "chala nhi",
+            "tumse nahi hua", "tumse nhi hua", "tumse nahi ho paya", "tumse nhi ho paya",
+            "kuch bhi nahi hua", "kuch bhi nhi hua", "not working", "didn't work", "failed",
             "नहीं हुआ", "कुछ नहीं हुआ", "फेल हो गया", "फेल हुआ", "काम नहीं हुआ", "नहीं चला",
             "tumne galat kiya"
         )
@@ -362,16 +366,15 @@ class LocalCommandParser {
             "नमस्ते", "हेलो", "सुप्रभात", "pranam", "प्रणाम"
         )
         if (greetingPhrases.any { normalized == it }) {
-            val reply = "नमस्ते! मैं यहाँ हूँ। बताइए, क्या करना है?"
             return LocalCommandResult(
                 handled = true,
                 intent = ParsedIntent(
                     type = IntentType.GREETING,
-                    responseText = reply,
+                    responseText = null,
                     category = MessageCategory.GREETING,
                     confidence = 1.0f
                 ),
-                responseText = reply,
+                responseText = null,
                 category = MessageCategory.GREETING,
                 confidence = 1.0f
             )
@@ -384,24 +387,16 @@ class LocalCommandParser {
             "badhiya", "shabash", "thanks", "thank you", "shukriya", "dhanyawad", "धन्यवाद"
         )
         if (conversationPhrases.any { normalized == it || normalized.startsWith("$it ") || normalized.endsWith(" $it") }) {
-            val reply = when {
-                normalized.contains("kaise ho") || normalized.contains("हाल") ->
-                    "मैं बिल्कुल ठीक हूँ! बताइए, आज क्या करना है?"
-                normalized.contains("thanks") || normalized.contains("shukriya") || normalized.contains("धन्यवाद") ->
-                    "आपका स्वागत है! कोई और काम हो तो बताइए।"
-                else ->
-                    "जी, बताइए आगे क्या करना है।"
-            }
             return LocalCommandResult(
                 handled = true,
                 intent = ParsedIntent(
                     type = IntentType.GENERAL_CONVERSATION,
                     query = normalized,
-                    responseText = reply,
+                    responseText = null,
                     category = MessageCategory.GENERAL_CONVERSATION,
                     confidence = 1.0f
                 ),
-                responseText = reply,
+                responseText = null,
                 category = MessageCategory.GENERAL_CONVERSATION,
                 confidence = 1.0f
             )
@@ -415,17 +410,16 @@ class LocalCommandParser {
             "what is your name", "what are you", "तुम कौन हो", "आप कौन हैं", "कौन हो तुम"
         )
         if (identityQuestions.any { normalized == it || normalized.contains(it) }) {
-            val reply = "मैं Myra हूँ, आपका AI assistant। मैं आपकी बातचीत समझने और आपके निर्देशों के अनुसार मदद करने के लिए हूँ।"
             return LocalCommandResult(
                 handled = true,
                 intent = ParsedIntent(
                     type = IntentType.IDENTITY_QUESTION,
                     query = normalized,
-                    responseText = reply,
+                    responseText = null,
                     category = MessageCategory.IDENTITY_QUESTION,
                     confidence = 1.0f
                 ),
-                responseText = reply,
+                responseText = null,
                 category = MessageCategory.IDENTITY_QUESTION,
                 confidence = 1.0f
             )
@@ -436,17 +430,16 @@ class LocalCommandParser {
             "tumhare features kya hai", "aap kya kar sakti ho"
         )
         if (capabilityQuestions.any { normalized.contains(it) }) {
-            val reply = "मैं आपकी डिवाइस पर ऐप्स खोलने, सर्च करने और टास्क ऑटोमेट करने में मदद कर सकती हूँ। बताइए क्या करूँ?"
             return LocalCommandResult(
                 handled = true,
                 intent = ParsedIntent(
                     type = IntentType.QUESTION,
                     query = normalized,
-                    responseText = reply,
+                    responseText = null,
                     category = MessageCategory.QUESTION,
                     confidence = 1.0f
                 ),
-                responseText = reply,
+                responseText = null,
                 category = MessageCategory.QUESTION,
                 confidence = 1.0f
             )
@@ -714,14 +707,20 @@ class LocalCommandParser {
             "mene kya bola tha", "maine kya bola tha", "mene kya bola", "maine kya bola",
             "maine kya kaha tha", "mene kya kaha tha", "maine kya kaha", "mene kya kaha",
             "maine abhi kya bola", "mene abhi kya bola", "maine abhi kya kaha", "mene abhi kya kaha",
-            "what did i say", "what did i just say", "what was my last message",
+            "what did i say", "what did i just say", "what was my last message", "what was my last request",
             "मैंने क्या बोला था", "मैंने क्या बोला", "मैंने क्या कहा था", "मैंने क्या कहा",
-            "mene kya karne ko bola", "maine kya karne ko bola", "maine kya karne ko bola tha",
+            "mene kya karne ko bola", "maine kya karne ko bola", "maine kya karne ko bola tha", "mene kya karne ko bola tha",
             "maine tumhe kya karne ko bola tha", "mene tumhe kya karne ko bola",
+            "maine tumse kya karne ko bola", "mene tumse kya karne ko bola", "maine tumse kya karne ko bola tha", "mene tumse kya karne ko bola tha",
+            "meri last request kya thi", "meri pichli request kya thi", "last request kya thi", "pichli request kya thi",
+            "meri aakhri request kya thi", "aakhri request kya thi", "last command kya tha", "pichla command kya tha",
             "what did i ask you to do", "what was my last command", "मैंने क्या करने को बोला"
         )
+        val hasLastRequestClue = normalized.contains("last request") || normalized.contains("pichli request") ||
+                normalized.contains("last command") || normalized.contains("pichla command")
         if (recallPhrases.any { normalized == it || normalized.contains(it) } ||
-            normalized.matches(Regex("(?i)^(mene|maine|hamne|मैंने)\\s+(kya|tumhe\\s+kya)\\s+(bola|kaha|karne).*"))
+            hasLastRequestClue ||
+            normalized.matches(Regex("(?i)^(mene|maine|hamne|मैंने)\\s+(kya|tumhe\\s+kya|tumse\\s+kya|abhi\\s+kya).*"))
         ) {
             return LocalCommandResult(
                 handled = true,
@@ -738,9 +737,9 @@ class LocalCommandParser {
         // B. REPORT_LAST_EXECUTION & ITEM RESOLUTION ("1 wale me tumne kya kiya", "tumne kya kiya", "usme kya hua")
         val reportPhrases = listOf(
             "tumne kya kiya", "kya kiya tumne", "tumne kya kya kiya", "tumne kya kara",
-            "hua kya", "kaam hua", "kya hua", "status kya hai", "kya status hai",
-            "what did you do", "did it work", "तुमने क्या किया", "हुआ क्या", "काम हुआ",
-            "kuch hua", "complete hua", "kya bana", "usme kya hua", "usme kya kiya"
+            "hua kya", "kaam hua", "kaam hua kya", "kya hua", "status kya hai", "kya status hai",
+            "abhi kya hua", "what did you do", "did it work", "तुमने क्या किया", "हुआ क्या", "काम हुआ",
+            "kuch hua", "complete hua", "kya bana", "usme kya hua", "usme kya kiya", "uska kya hua"
         )
 
         val hasReportClue = reportPhrases.any {
@@ -785,7 +784,9 @@ class LocalCommandParser {
         val explainPhrases = listOf(
             "kyu nahi hua", "kyun nahi hua", "kyu fail hua", "fail kyu hua",
             "why did it fail", "why didn't it work", "क्यों नहीं हुआ", "फेल क्यों हुआ",
-            "kyu ruk gaya", "kyun ruk gaya", "kaam kyu nahi hua"
+            "kyu ruk gaya", "kyun ruk gaya", "kaam kyu nahi hua",
+            "usme kya problem aayi", "kya problem aayi", "problem kya aayi", "problem kya thi",
+            "kya dikkat aayi", "dikkat kya aayi", "dikkat kya thi", "kya issue aaya", "issue kya tha"
         )
         if (explainPhrases.any { normalized.contains(it) }) {
             return LocalCommandResult(
@@ -803,7 +804,9 @@ class LocalCommandParser {
         // D. RETRY_LAST_REQUEST
         val retryPhrases = listOf(
             "dobara karo", "phir se karo", "fir se karo", "repeat karo", "repeat",
-            "try again", "दोबारा करो", "फिर से करो", "wapas karo"
+            "try again", "दोबारा करो", "फिर से करो", "wapas karo",
+            "retry karo", "retry kro", "ek baar aur try karo", "ek baar aur try kro", "ek bar aur try karo",
+            "wahi dobara karo", "wahi phir se karo", "wahi fir se karo", "use dobara karo", "use phir se karo", "use fir se karo"
         )
         if (retryPhrases.any { normalized == it || normalized.startsWith("$it ") || normalized.endsWith(" $it") }) {
             return LocalCommandResult(

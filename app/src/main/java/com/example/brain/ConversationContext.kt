@@ -335,6 +335,47 @@ class ConversationContext(
         }
     }
 
+    /**
+     * Builds a bounded, privacy-filtered context to send to Gemini for normal conversation.
+     * Never exposes API keys or unbounded history.
+     */
+    fun buildBoundedContext(currentQuery: String, maxTurns: Int = 6): String {
+        val sb = StringBuilder()
+
+        // 1. Recent conversation history
+        val historyList = conversationHistory.toList()
+        val pool = if (historyList.isNotEmpty() && historyList.last().rawText == currentQuery) {
+            historyList.dropLast(1)
+        } else {
+            historyList
+        }
+        val recent = pool.takeLast(maxTurns)
+        if (recent.isNotEmpty()) {
+            sb.append("Recent Conversation:\n")
+            for (msg in recent) {
+                val cleanText = PrivacyFilter.redactSensitive(msg.rawText)
+                val speaker = if (msg.role == MessageRole.USER) "User" else "Myra"
+                sb.append("$speaker: $cleanText\n")
+            }
+        }
+
+        // 2. Relevant recent request & execution result (if any)
+        val lastReq = recentRequestContext.getLastRequest()
+        if (lastReq != null) {
+            sb.append("\nRecent Request Context:\n")
+            sb.append("- Command: \"${PrivacyFilter.redactSensitive(lastReq.rawUserCommand)}\"\n")
+            sb.append("- State: ${lastReq.currentState}\n")
+            if (!lastReq.finalResult?.summary.isNullOrBlank()) {
+                sb.append("- Execution Summary: \"${lastReq.finalResult?.summary}\"\n")
+            }
+            if (!lastReq.finalResult?.failureReason.isNullOrBlank()) {
+                sb.append("- Failure Reason: \"${lastReq.finalResult?.failureReason}\"\n")
+            }
+        }
+
+        return sb.toString().trim()
+    }
+
     fun clear() {
         lastUserMessage = null
         lastAssistantMessage = null

@@ -200,7 +200,7 @@ class MyraCore(
                     )
                 }
                 IntentType.RECALL_REQUEST, IntentType.RECALL_RECENT_REQUESTS, IntentType.RECALL_RECENT_REQUEST -> {
-                    val isCommandSpecific = normalized.contains("karne ko") || normalized.contains("to do") || normalized.contains("command")
+                    val isCommandSpecific = normalized.contains("karne ko") || normalized.contains("to do") || normalized.contains("command") || normalized.contains("request")
                     val recallReply = if (isCommandSpecific) {
                         val cmdRecall = recentRequestContext.formatRecallMessage()
                         if (cmdRecall.contains("कोई कमांड रिकॉर्ड नहीं") && conversationContext.hasUserMessages()) {
@@ -352,16 +352,11 @@ class MyraCore(
                 IntentType.CHALLENGE_REQUEST -> {
                     return executeChallengeWorkflow(requestId, rawQuery, normalized, decision.intent)
                 }
-                IntentType.GREETING, IntentType.IDENTITY_QUESTION, IntentType.GENERAL_CONVERSATION, IntentType.CONFIRMATION,
-                IntentType.DENIAL, IntentType.MEMORY_QUERY, IntentType.GENERAL_CHAT, IntentType.QUESTION -> {
-                    val cat = decision.intent.category.takeIf { it != MessageCategory.UNKNOWN } ?: when (decision.intent.type) {
-                        IntentType.GREETING -> MessageCategory.GREETING
-                        IntentType.IDENTITY_QUESTION -> MessageCategory.IDENTITY_QUESTION
-                        IntentType.GENERAL_CONVERSATION -> MessageCategory.GENERAL_CONVERSATION
+                IntentType.CONFIRMATION, IntentType.DENIAL, IntentType.MEMORY_QUERY -> {
+                    val cat = when (decision.intent.type) {
                         IntentType.CONFIRMATION -> MessageCategory.CONFIRMATION
                         IntentType.DENIAL -> MessageCategory.DENIAL
-                        IntentType.MEMORY_QUERY -> MessageCategory.MEMORY_QUERY
-                        else -> MessageCategory.QUESTION
+                        else -> MessageCategory.MEMORY_QUERY
                     }
                     val generated = responseEngine.generateResponse(
                         category = cat,
@@ -378,6 +373,40 @@ class MyraCore(
                         intent = decision.intent,
                         actionResult = ActionResult(success = true, isVerified = true, message = generated.text),
                         decisionSource = DecisionSource.LOCAL_PARSER,
+                        confidence = 1.0f
+                    )
+                }
+                IntentType.GREETING, IntentType.IDENTITY_QUESTION, IntentType.GENERAL_CONVERSATION, IntentType.GENERAL_CHAT, IntentType.QUESTION -> {
+                    val cat = decision.intent.category.takeIf { it != MessageCategory.UNKNOWN } ?: when (decision.intent.type) {
+                        IntentType.GREETING -> MessageCategory.GREETING
+                        IntentType.IDENTITY_QUESTION -> MessageCategory.IDENTITY_QUESTION
+                        IntentType.GENERAL_CONVERSATION -> MessageCategory.GENERAL_CONVERSATION
+                        else -> MessageCategory.QUESTION
+                    }
+                    val isConfigured = geminiService.isConfigured()
+                    val (replyText, decSource) = if (isConfigured) {
+                        val boundedContext = conversationContext.buildBoundedContext(rawQuery).ifBlank { recentConversationContext }
+                        logDiagnostic("GEMINI_CHAT", "Routing conversational query '$rawQuery' to Gemini API...")
+                        val aiResponse = geminiService.generateResponse(rawQuery, boundedContext)
+                        Pair(aiResponse, DecisionSource.GEMINI)
+                    } else {
+                        logDiagnostic("API_KEY_CHECK", "API key not configured for conversational intent ${decision.intent.type}.")
+                        val generated = responseEngine.generateResponse(
+                            category = cat,
+                            intent = decision.intent,
+                            context = conversationContext,
+                            requestId = requestId
+                        )
+                        Pair(generated.text, DecisionSource.LOCAL_PARSER)
+                    }
+                    conversationContext.recordUserTurn(rawQuery, decision.intent, cat)
+                    conversationContext.recordAssistantTurn(replyText, cat)
+                    conversationContext.recordAssistantResponse(replyText, intent = decision.intent.type, relatedRequestId = requestId)
+                    return ExecutionResult(
+                        replyText = replyText,
+                        intent = decision.intent,
+                        actionResult = ActionResult(success = true, isVerified = true, message = replyText),
+                        decisionSource = decSource,
                         confidence = 1.0f
                     )
                 }
@@ -448,7 +477,8 @@ class MyraCore(
                     )
                 } else {
                     logDiagnostic("GEMINI_FALLBACK", "Calling Gemini API fallback for reasoning...")
-                    val aiResponse = geminiService.generateResponse(rawQuery, recentConversationContext)
+                    val boundedContext = conversationContext.buildBoundedContext(rawQuery).ifBlank { recentConversationContext }
+                    val aiResponse = geminiService.generateResponse(rawQuery, boundedContext)
                     logDiagnostic("GEMINI_FALLBACK", "Gemini returned: \"${aiResponse.take(50)}...\"")
                     ActionResult(success = true, isVerified = true, message = aiResponse)
                 }

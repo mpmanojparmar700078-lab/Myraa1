@@ -54,7 +54,7 @@ class GeminiService(private val getCustomApiKey: () -> String) {
         val apiKey = getCustomApiKey().trim().ifBlank { BuildConfig.GEMINI_API_KEY.trim() }
 
         if (apiKey.isBlank()) {
-            return@withContext generateOfflineFallback(prompt, hasCustomKey = false)
+            return@withContext "Gemini API key कॉन्फ़िगर नहीं है। कृपया सामान्य बातचीत और AI उत्तर के लिए सेटिंग्स में जाकर अपनी Gemini API Key दर्ज करें।"
         }
 
         val modelsToTry = GeminiConfig.FALLBACK_MODELS
@@ -196,7 +196,7 @@ class GeminiService(private val getCustomApiKey: () -> String) {
             return@withContext "Gemini कनेक्ट करने में समस्या (${lastErrorDetails.type}): ${lastErrorDetails.userFriendlyMessage}"
         }
 
-        generateOfflineFallback(prompt, hasCustomKey = true)
+        return@withContext "माफ़ कीजिए, AI मॉडल से कोई उत्तर प्राप्त नहीं हुआ। कृपया पुनः प्रयास करें।"
     }
 
     suspend fun validateApiKey(testKey: String): Pair<Boolean, String> = withContext(Dispatchers.IO) {
@@ -296,21 +296,5 @@ class GeminiService(private val getCustomApiKey: () -> String) {
 
         val userFriendly = if (rawMessage.isNotBlank()) rawMessage else "HTTP $code"
         return GeminiErrorDetails(type, code, rawMessage, userFriendly)
-    }
-
-    private fun generateOfflineFallback(prompt: String, hasCustomKey: Boolean): String {
-        val lower = prompt.lowercase()
-        return when {
-            lower.contains("weather") || lower.contains("मौसम") ->
-                "मौसम की ताज़ा जानकारी के लिए आप 'Search weather today' कह सकते हैं या Google मौसम देख सकते हैं।"
-            lower.contains("time") || lower.contains("समय") || lower.contains("samay") ->
-                "वर्तमान समय आपके डिवाइस स्टेटस बार में ऊपर प्रदर्शित है।"
-            lower.contains("help") || lower.contains("madad") || lower.contains("मदद") ->
-                "मैं आपकी इन चीज़ों में मदद कर सकती हूँ:\n• 'YouTube खोलो'\n• 'Camera खोलो'\n• 'Google पर सर्च करो'\n• 'Settings खोलो'\n• सवाल पूछें या बातचीत करें"
-            hasCustomKey ->
-                "मैंने आपका संदेश समझ लिया है: \"$prompt\"। स्थानीय ब्रेन द्वारा इसे प्रोसेस किया गया।"
-            else ->
-                "मैंने आपका संदेश समझ लिया है: \"$prompt\"। आप चाहें तो सेटिंग्स में अपनी Gemini API Key जोड़कर विस्तृत AI उत्तर प्राप्त कर सकते हैं।"
-        }
     }
 }

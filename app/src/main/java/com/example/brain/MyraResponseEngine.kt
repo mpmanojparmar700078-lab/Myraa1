@@ -104,14 +104,28 @@ class MyraResponseEngine(
     }
 
     private fun generateGreetingResponse(requestId: Long): GeneratedResponse {
+        val isMissingKey = apiKeyStatusProvider != null && apiKeyStatusProvider.invoke() != ApiKeyStatus.CONFIGURED
+        val text = if (isMissingKey) {
+            "Gemini API key कॉन्फ़िगर नहीं है। सामान्य बातचीत और AI उत्तर के लिए कृपया सेटिंग्स में जाकर अपनी Gemini API Key दर्ज करें।"
+        } else {
+            "नमस्ते! मैं यहाँ हूँ। बताइए, क्या करना है?"
+        }
         return GeneratedResponse(
-            text = "नमस्ते! मैं यहाँ हूँ। बताइए, क्या करना है?",
+            text = text,
             responseType = ResponseType.CONVERSATION,
             requestId = requestId
         )
     }
 
     private fun generateConversationResponse(intent: ParsedIntent, requestId: Long): GeneratedResponse {
+        val isMissingKey = apiKeyStatusProvider != null && apiKeyStatusProvider.invoke() != ApiKeyStatus.CONFIGURED
+        if (isMissingKey) {
+            return GeneratedResponse(
+                text = "Gemini API key कॉन्फ़िगर नहीं है। सामान्य बातचीत और AI उत्तर के लिए कृपया सेटिंग्स में जाकर अपनी Gemini API Key दर्ज करें।",
+                responseType = ResponseType.CONVERSATION,
+                requestId = requestId
+            )
+        }
         val query = intent.query?.lowercase() ?: intent.responseText?.lowercase() ?: ""
         val text = when {
             query.contains("kaise ho") || query.contains("kaisi ho") || query.contains("how are you") || query.contains("हाल") ->
@@ -123,7 +137,7 @@ class MyraResponseEngine(
             query.contains("wah") || query.contains("badhiya") || query.contains("shabash") ->
                 "धन्यवाद! आगे बताइए मैं क्या मदद करूँ।"
             else ->
-                "जी, मैं सुन रही हूँ। बताइए क्या करना है।"
+                intent.responseText?.takeIf { it.isNotBlank() } ?: "जी, मैं सुन रही हूँ। बताइए क्या करना है।"
         }
         return GeneratedResponse(
             text = text,
@@ -133,15 +147,20 @@ class MyraResponseEngine(
     }
 
     fun generateIdentityResponse(requestId: Long): GeneratedResponse {
+        val isMissingKey = apiKeyStatusProvider != null && apiKeyStatusProvider.invoke() != ApiKeyStatus.CONFIGURED
+        val text = if (isMissingKey) {
+            "मैं Myra हूँ, आपका AI Assistant। सामान्य बातचीत और AI उत्तर के लिए कृपया सेटिंग्स में जाकर अपनी Gemini API Key दर्ज करें।"
+        } else {
+            "मैं Myra हूँ, आपका AI assistant। मैं आपकी बातचीत समझने और आपके निर्देशों के अनुसार मदद करने के लिए हूँ।"
+        }
         return GeneratedResponse(
-            text = "मैं Myra हूँ, आपका AI assistant। मैं आपकी बातचीत समझने और आपके निर्देशों के अनुसार मदद करने के लिए हूँ।",
+            text = text,
             responseType = ResponseType.CONVERSATION,
             requestId = requestId
         )
     }
 
     private fun generateQuestionResponse(intent: ParsedIntent, requestId: Long): GeneratedResponse {
-        val query = intent.query?.lowercase() ?: intent.responseText?.lowercase() ?: ""
         if (!intent.responseText.isNullOrBlank() &&
             !intent.responseText!!.contains("जाँची जा रही") &&
             !intent.responseText!!.contains("प्रोसेस किए जा रहे") &&
@@ -153,13 +172,11 @@ class MyraResponseEngine(
                 requestId = requestId
             )
         }
-        val text = when {
-            query.contains("who are you") || query.contains("kaun ho") || query.contains("kon ho") || query.contains("कौन हो") || query.contains("naam kya") ->
-                "मैं Myra हूँ, आपका AI assistant। मैं आपकी बातचीत समझने और आपके निर्देशों के अनुसार मदद करने के लिए हूँ।"
-            query.contains("kya kar sakti ho") || query.contains("what can you do") || query.contains("kya karti ho") ->
-                "मैं आपकी डिवाइस पर ऐप्स खोलने, सर्च करने और टास्क ऑटोमेट करने में मदद कर सकती हूँ। बताइए क्या करूँ?"
-            else ->
-                "जी, मैं सुन रही हूँ। बताइए क्या करना है।"
+        val isMissingKey = apiKeyStatusProvider != null && apiKeyStatusProvider.invoke() != ApiKeyStatus.CONFIGURED
+        val text = if (isMissingKey) {
+            "Gemini API key कॉन्फ़िगर नहीं है। सामान्य बातचीत और AI उत्तर के लिए कृपया सेटिंग्स में जाकर अपनी Gemini API Key दर्ज करें।"
+        } else {
+            "मैं आपकी डिवाइस पर ऐप्स खोलने, सर्च करने और टास्क ऑटोमेट करने में मदद कर सकती हूँ। बताइए क्या करूँ?"
         }
         return GeneratedResponse(
             text = text,

@@ -210,6 +210,13 @@ object IntentClassifier {
                 confidence = 1.0f
             )
         }
+        if (isQuestion(normalized, rawText)) {
+            return ClassificationResult(
+                intent = IntentType.QUESTION,
+                category = MessageCategory.QUESTION,
+                confidence = 0.95f
+            )
+        }
 
         // 11. Challenge / Autonomous multi-step request
         if (isChallengeRequest(normalized)) {
@@ -269,9 +276,9 @@ object IntentClassifier {
         if (isWhyFailureQuery(normalized)) return true
 
         val statusPhrases = listOf(
-            "tumne kya kiya", "kya kiya tumne", "hua kya", "kaam hua", "status kya hai",
-            "what did you do", "kya hua", "kya chal raha hai", "tumne kya kara", "tumne kya kiya tha",
-            "क्या किया तुमने", "तुमने क्या किया", "हुआ क्या", "काम हुआ"
+            "tumne kya kiya", "kya kiya tumne", "hua kya", "kaam hua", "kaam hua kya", "status kya hai", "kya status hai",
+            "abhi kya hua", "what did you do", "kya hua", "kya chal raha hai", "tumne kya kara", "tumne kya kiya tha",
+            "क्या किया तुमने", "तुमने क्या किया", "हुआ क्या", "काम हुआ", "uska kya hua"
         )
         val hasStatusWord = statusPhrases.any { normalized.contains(it) }
         val hasIndexRef = normalized.contains("wale me") || normalized.contains("waale me") ||
@@ -283,7 +290,9 @@ object IntentClassifier {
         val whyPhrases = listOf(
             "kyu nahi hua", "kyun nahi hua", "kyu fail hua", "kyun fail hua", "fail kyu hua",
             "fail kyun hua", "why did it fail", "why didn't it work", "क्यों नहीं हुआ",
-            "फेल क्यों हुआ", "kyu ruk gaya", "kyun ruk gaya", "kaam kyu nahi hua"
+            "फेल क्यों हुआ", "kyu ruk gaya", "kyun ruk gaya", "kaam kyu nahi hua",
+            "usme kya problem aayi", "kya problem aayi", "problem kya aayi", "problem kya thi",
+            "kya dikkat aayi", "dikkat kya aayi", "dikkat kya thi", "kya issue aaya", "issue kya tha"
         )
         return whyPhrases.any { normalized.contains(it) }
     }
@@ -292,13 +301,15 @@ object IntentClassifier {
         if (isWhyFailureQuery(normalized)) return false
 
         val failurePhrases = listOf(
-            "nahi hua", "kuch nahi hua", "ye nahi hua", "fail hua", "fail ho gaya",
-            "kaam nahi hua", "nahi chala", "video nahi chala", "chala nahi",
-            "kuch bhi nahi hua", "not working", "didn't work", "failed",
-            "video play nahi hua", "video play bhi nahi hua", "video play bhi nhi hua",
-            "play nahi hua", "play bhi nahi hua", "नहीं हुआ", "कुछ नहीं हुआ", "फेल हो गया",
-            "काम नहीं हुआ", "नहीं चला", "play nahi hua tha", "video play nahi hua tha",
-            "video play bhi nhi hua tha", "video play bhi nahi hua tha"
+            "nahi hua", "nhi hua", "kuch nahi hua", "kuch nhi hua", "ye nahi hua", "ye nhi hua",
+            "yeh nahi hua", "yeh nhi hua", "fail hua", "fail ho gaya", "fail ho gya",
+            "kaam nahi hua", "kaam nhi hua", "kaam nahi kiya", "kaam nhi kiya", "kaam nahi kar raha", "kaam nhi kar raha",
+            "nahi chala", "nhi chala", "video nahi chala", "video nhi chala", "video play nahi hua", "video play nhi hua",
+            "play nahi hua", "play nhi hua", "chala nahi", "chala nhi",
+            "tumse nahi hua", "tumse nhi hua", "tumse nahi ho paya", "tumse nhi ho paya",
+            "kuch bhi nahi hua", "kuch bhi nhi hua", "not working", "didn't work", "failed",
+            "नहीं हुआ", "कुछ नहीं हुआ", "फेल हो गया", "काम नहीं हुआ", "नहीं चला", "play nahi hua tha",
+            "video play nahi hua tha", "video play bhi nhi hua tha", "video play bhi nahi hua tha"
         )
 
         return failurePhrases.any { normalized.contains(it) }
@@ -381,18 +392,29 @@ object IntentClassifier {
             "mene kya bola tha", "maine kya bola tha", "mene kya bola", "maine kya bola",
             "maine kya kaha tha", "mene kya kaha tha", "maine kya kaha", "mene kya kaha",
             "maine abhi kya bola", "mene abhi kya bola", "maine abhi kya kaha", "mene abhi kya kaha",
-            "what did i say", "what did i just say", "what was my last message",
-            "मैंने क्या बोला था", "मैंने क्या बोला", "मैंने क्या कहा था", "मैंने क्या कहा"
+            "what did i say", "what did i just say", "what was my last message", "what was my last request",
+            "मैंने क्या बोला था", "मैंने क्या बोला", "मैंने क्या कहा था", "मैंने क्या कहा",
+            "mene kya karne ko bola", "maine kya karne ko bola", "maine kya karne ko bola tha", "mene kya karne ko bola tha",
+            "maine tumhe kya karne ko bola tha", "mene tumhe kya karne ko bola",
+            "maine tumse kya karne ko bola", "mene tumse kya karne ko bola", "maine tumse kya karne ko bola tha", "mene tumse kya karne ko bola tha",
+            "meri last request kya thi", "meri pichli request kya thi", "last request kya thi", "pichli request kya thi",
+            "meri aakhri request kya thi", "aakhri request kya thi", "last command kya tha", "pichla command kya tha",
+            "what did i ask you to do", "what was my last command", "मैंने क्या करने को बोला"
         )
+        val hasLastRequestClue = normalized.contains("last request") || normalized.contains("pichli request") ||
+                normalized.contains("last command") || normalized.contains("pichla command")
         return recallPhrases.any { normalized.contains(it) || it.contains(normalized) } ||
-                normalized.matches(Regex("(?i)^(mene|maine|hamne|मैंने)\\s+(kya|tumhe\\s+kya).*"))
+                hasLastRequestClue ||
+                normalized.matches(Regex("(?i)^(mene|maine|hamne|मैंने)\\s+(kya|tumhe\\s+kya|tumse\\s+kya|abhi\\s+kya).*"))
     }
 
     private fun isRetryRequest(normalized: String): Boolean {
         val retryPhrases = listOf(
             "dobara karo", "phir se karo", "fir se karo", "repeat karo", "repeat", "try again",
             "dobaara karo", "phirse karo", "firse karo", "usi ko dobara karo", "usi ko phir se karo",
-            "दोबारा करो", "फिर से करो"
+            "दोबारा करो", "फिर से करो", "wapas karo",
+            "retry karo", "retry kro", "ek baar aur try karo", "ek baar aur try kro", "ek bar aur try karo",
+            "wahi dobara karo", "wahi phir se karo", "wahi fir se karo", "use dobara karo", "use phir se karo", "use fir se karo"
         )
         return retryPhrases.any { normalized.contains(it) }
     }
@@ -442,6 +464,17 @@ object IntentClassifier {
             "what is your name", "what are you", "तुम कौन हो", "आप कौन हैं", "कौन हो तुम"
         )
         return idPhrases.any { normalized == it || normalized.contains(it) }
+    }
+
+    private fun isQuestion(normalized: String, rawText: String): Boolean {
+        if (rawText.contains("?") || rawText.contains("？")) return true
+        val questionPatterns = listOf(
+            "kya hota hai", "kya hoti hai", "kya hote hai", "kaise hota hai", "kaise kaam karta hai",
+            "kya hai", "kyu hai", "kyun hai", "kyu hota hai", "kise kehte hai", "samjhao", "batao",
+            "meaning of", "define", "what is", "how does", "how to", "who is", "where is", "why is",
+            "explain", "tell me about", "क्या होता है", "क्या है", "किसे कहते हैं", "समझाओ", "बताओ"
+        )
+        return questionPatterns.any { normalized.contains(it) }
     }
 
     private fun isChallengeRequest(normalized: String): Boolean {

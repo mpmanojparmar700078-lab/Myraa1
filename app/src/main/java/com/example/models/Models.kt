@@ -122,8 +122,18 @@ data class ConversationMessage(
     var normalizedText: String,
     var intent: IntentType = IntentType.UNKNOWN,
     var response: String? = null,
-    var relatedRequestId: Long? = null
+    var relatedRequestId: Long? = null,
+    val conversationId: String = "default",
+    var responseSource: ResponseSource? = null
 )
+
+enum class ResponseSource {
+    GEMINI,
+    LOCAL_SYSTEM,
+    EXECUTION_RESULT,
+    SYSTEM_STATE,
+    ERROR
+}
 
 enum class ResponseType {
     TEXT,
@@ -357,7 +367,8 @@ enum class DecisionSource {
     LEARNED_SKILL,
     EXPERIENCE_MEMORY,
     SCREEN_CONTEXT,
-    GEMINI_FALLBACK
+    GEMINI_FALLBACK,
+    GEMINI
 }
 
 data class ExecutionDecision(
