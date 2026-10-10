@@ -37,6 +37,7 @@ data class RecordedRequest(
     var wasMisinterpreted: Boolean = false,
     var isSearchOnlyStarted: Boolean = false,
     var metaInstruction: String? = null,
+    var topicId: String? = null,
     val timestamp: Long = System.currentTimeMillis()
 )
 
@@ -99,7 +100,8 @@ class RecentRequestContext(
         query: String?,
         plannedActions: List<String> = emptyList(),
         tasks: List<RecordedTask> = emptyList(),
-        metaInstruction: String? = null
+        metaInstruction: String? = null,
+        topicId: String? = null
     ): RecordedRequest {
         val req = RecordedRequest(
             requestId = requestId,
@@ -111,7 +113,8 @@ class RecentRequestContext(
             plannedActions = plannedActions,
             currentState = RequestState.RECEIVED,
             tasks = tasks,
-            metaInstruction = metaInstruction ?: intent.metaInstruction
+            metaInstruction = metaInstruction ?: intent.metaInstruction,
+            topicId = topicId ?: intent.topicId
         )
         history.addLast(req)
         while (history.size > maxHistorySize) {
@@ -272,6 +275,44 @@ class RecentRequestContext(
             ?: last.finalResult?.failureReason
             ?: "एक्सेसिबिलिटी स्क्रीन पर लक्ष्य वीडियो या प्लेयर नहीं मिला, या स्क्रीन लोड होने में देरी हुई।"
         return "पिछला काम पूरा न होने का कारण: $reason"
+    }
+
+    fun findRequestByTopic(topicId: String): RecordedRequest? {
+        return history.findLast { it.topicId == topicId }
+    }
+
+    fun findRequestByApp(appName: String): RecordedRequest? {
+        val app = appName.lowercase().trim()
+        return history.findLast { req ->
+            req.targetApp?.lowercase()?.contains(app) == true ||
+            req.rawUserCommand.lowercase().contains(app) ||
+            req.intent.app?.lowercase()?.contains(app) == true ||
+            req.tasks.any { it.targetApp?.lowercase()?.contains(app) == true || it.rawCommand.lowercase().contains(app) }
+        }
+    }
+
+    fun findRequestsByApp(appName: String): List<RecordedRequest> {
+        val app = appName.lowercase().trim()
+        return history.filter { req ->
+            req.targetApp?.lowercase()?.contains(app) == true ||
+            req.rawUserCommand.lowercase().contains(app) ||
+            req.intent.app?.lowercase()?.contains(app) == true ||
+            req.tasks.any { it.targetApp?.lowercase()?.contains(app) == true || it.rawCommand.lowercase().contains(app) }
+        }.reversed()
+    }
+
+    fun formatReportForRequest(req: RecordedRequest): String {
+        return resultReporter.formatReportForRequest(
+            rawCommand = req.rawUserCommand,
+            intent = req.intent,
+            state = req.currentState,
+            result = req.finalResult,
+            targetApp = req.targetApp,
+            query = req.query,
+            wasMisinterpreted = req.wasMisinterpreted,
+            isSearchOnlyStarted = req.isSearchOnlyStarted,
+            metaInstruction = req.metaInstruction
+        )
     }
 
     fun clearHistory() {

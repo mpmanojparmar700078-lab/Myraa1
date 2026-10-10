@@ -15,6 +15,15 @@ interface MessageDao {
     @Query("SELECT * FROM messages ORDER BY timestamp DESC LIMIT :limit")
     suspend fun getRecentMessages(limit: Int = 10): List<MessageEntity>
 
+    @Query("SELECT * FROM messages WHERE topicId = :topicId ORDER BY timestamp ASC")
+    suspend fun getMessagesByTopic(topicId: String): List<MessageEntity>
+
+    @Query("SELECT * FROM messages WHERE role = 'USER' ORDER BY timestamp DESC LIMIT :limit")
+    suspend fun getRecentUserMessages(limit: Int = 10): List<MessageEntity>
+
+    @Query("SELECT * FROM messages WHERE role = 'ASSISTANT' ORDER BY timestamp DESC LIMIT :limit")
+    suspend fun getRecentAssistantMessages(limit: Int = 10): List<MessageEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertMessage(message: MessageEntity): Long
 
@@ -164,4 +173,34 @@ interface LearnedFactDao {
 
     @Query("DELETE FROM learned_facts")
     suspend fun clearAllFacts()
+}
+
+@Dao
+interface TopicDao {
+    @Query("SELECT * FROM topics ORDER BY lastActiveAt DESC")
+    fun getAllTopics(): Flow<List<TopicEntity>>
+
+    @Query("SELECT * FROM topics WHERE topicId = :topicId LIMIT 1")
+    suspend fun getTopicById(topicId: String): TopicEntity?
+
+    @Query("SELECT * FROM topics WHERE topicStatus = 'ACTIVE' ORDER BY lastActiveAt DESC LIMIT 1")
+    suspend fun getActiveTopic(): TopicEntity?
+
+    @Query("SELECT * FROM topics ORDER BY lastActiveAt DESC LIMIT :limit")
+    suspend fun getRecentTopics(limit: Int = 10): List<TopicEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertTopic(topic: TopicEntity): Long
+
+    @Update
+    suspend fun updateTopic(topic: TopicEntity)
+
+    @Query("UPDATE topics SET topicStatus = :status WHERE topicId = :topicId")
+    suspend fun updateTopicStatus(topicId: String, status: String)
+
+    @Query("DELETE FROM topics WHERE topicId = :topicId")
+    suspend fun deleteTopic(topicId: String)
+
+    @Query("DELETE FROM topics")
+    suspend fun clearAllTopics()
 }

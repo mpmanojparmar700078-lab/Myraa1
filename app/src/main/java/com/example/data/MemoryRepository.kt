@@ -15,6 +15,7 @@ class MemoryRepository(
     private val learnedSkillDao: LearnedSkillDao,
     private val failedStrategyDao: FailedStrategyDao,
     private val learnedFactDao: LearnedFactDao,
+    private val topicDao: TopicDao? = null,
     context: Context
 ) {
     private val prefs: SharedPreferences = context.getSharedPreferences("myra_settings", Context.MODE_PRIVATE)
@@ -27,6 +28,7 @@ class MemoryRepository(
     val learnedSkills: Flow<List<LearnedSkillEntity>> = learnedSkillDao.getAllSkills()
     val failedStrategies: Flow<List<FailedStrategyEntity>> = failedStrategyDao.getAllFailedStrategies()
     val learnedFacts: Flow<List<LearnedFactEntity>> = learnedFactDao.getAllFacts()
+    val allTopics: Flow<List<TopicEntity>>? = topicDao?.getAllTopics()
 
     val experienceCount: Flow<Int> = experienceDao.countExperiences()
     val skillCount: Flow<Int> = learnedSkillDao.countSkills()
@@ -44,12 +46,26 @@ class MemoryRepository(
         const val PREF_GEMINI_FALLBACK_ENABLED = "gemini_fallback_enabled"
     }
 
-    suspend fun saveUserMessage(text: String, language: String? = null): Long {
+    suspend fun saveUserMessage(
+        text: String,
+        language: String? = null,
+        messageId: String = java.util.UUID.randomUUID().toString(),
+        normalizedText: String? = null,
+        topicId: String? = null,
+        topicLabel: String? = null,
+        relatedRequestId: Long? = null
+    ): Long {
         val safeText = if (PrivacyFilter.isSensitive(text)) PrivacyFilter.redactSensitive(text) else text
         val entity = MessageEntity(
             text = safeText,
             isUser = true,
-            language = language
+            language = language,
+            messageId = messageId,
+            normalizedText = normalizedText,
+            topicId = topicId,
+            topicLabel = topicLabel,
+            relatedRequestId = relatedRequestId,
+            role = "USER"
         )
         return messageDao.insertMessage(entity)
     }
@@ -60,7 +76,12 @@ class MemoryRepository(
         result: ActionResult? = null,
         language: String? = null,
         executionSource: String = "LOCAL",
-        confidence: Float? = null
+        confidence: Float? = null,
+        messageId: String = java.util.UUID.randomUUID().toString(),
+        topicId: String? = null,
+        topicLabel: String? = null,
+        relatedRequestId: Long? = null,
+        responseSource: String? = executionSource
     ): Long {
         val entity = MessageEntity(
             text = text,
@@ -70,9 +91,57 @@ class MemoryRepository(
             actionSuccess = result?.success,
             language = language,
             executionSource = executionSource,
-            confidence = confidence
+            confidence = confidence,
+            messageId = messageId,
+            topicId = topicId ?: intent?.topicId,
+            topicLabel = topicLabel ?: intent?.topicLabel,
+            relatedRequestId = relatedRequestId,
+            role = "ASSISTANT",
+            responseSource = responseSource
         )
         return messageDao.insertMessage(entity)
+    }
+
+    suspend fun getRecentMessages(limit: Int = 20): List<MessageEntity> {
+        return messageDao.getRecentMessages(limit)
+    }
+
+    suspend fun getRecentUserMessages(limit: Int = 10): List<MessageEntity> {
+        return messageDao.getRecentUserMessages(limit)
+    }
+
+    suspend fun getRecentAssistantMessages(limit: Int = 10): List<MessageEntity> {
+        return messageDao.getRecentAssistantMessages(limit)
+    }
+
+    suspend fun getMessagesByTopic(topicId: String): List<MessageEntity> {
+        return messageDao.getMessagesByTopic(topicId)
+    }
+
+    // --- TOPIC PERSISTENCE METHODS ---
+
+    suspend fun saveTopic(topic: TopicEntity): Long {
+        return topicDao?.insertTopic(topic) ?: -1L
+    }
+
+    suspend fun updateTopic(topic: TopicEntity) {
+        topicDao?.updateTopic(topic)
+    }
+
+    suspend fun getTopicById(topicId: String): TopicEntity? {
+        return topicDao?.getTopicById(topicId)
+    }
+
+    suspend fun getActiveTopic(): TopicEntity? {
+        return topicDao?.getActiveTopic()
+    }
+
+    suspend fun getRecentTopics(limit: Int = 10): List<TopicEntity> {
+        return topicDao?.getRecentTopics(limit) ?: emptyList()
+    }
+
+    suspend fun updateTopicStatus(topicId: String, status: String) {
+        topicDao?.updateTopicStatus(topicId, status)
     }
 
     suspend fun recordInteraction(

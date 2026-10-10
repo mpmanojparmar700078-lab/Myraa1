@@ -16,7 +16,16 @@ data class MessageEntity(
     val actionSuccess: Boolean? = null,
     val language: String? = null,
     val executionSource: String? = "LOCAL",
-    val confidence: Float? = null
+    val confidence: Float? = null,
+    val messageId: String = java.util.UUID.randomUUID().toString(),
+    val conversationId: String = "default",
+    val role: String = if (isUser) "USER" else "ASSISTANT",
+    val normalizedText: String? = null,
+    val topicId: String? = null,
+    val topicLabel: String? = null,
+    val parentMessageId: String? = null,
+    val relatedRequestId: Long? = null,
+    val responseSource: String? = null
 )
 
 @Entity(tableName = "user_preferences")
@@ -123,4 +132,19 @@ data class LearnedFactEntity(
     val value: String,
     val confidence: Float = 0.9f,
     val timestamp: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "topics",
+    indices = [Index(value = ["topicId"], unique = true)]
+)
+data class TopicEntity(
+    @PrimaryKey(autoGenerate = true)
+    val id: Long = 0L,
+    val topicId: String,
+    val topicLabel: String,
+    val createdAt: Long = System.currentTimeMillis(),
+    val lastActiveAt: Long = System.currentTimeMillis(),
+    val topicStatus: String = "ACTIVE",
+    val summary: String? = null
 )

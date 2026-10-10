@@ -120,6 +120,16 @@ object IntentClassifier {
             )
         }
 
+        // 8a. Topic Query ("pehle wala topic kya tha", "hum kis topic par baat kar rahe the", "hum myra me kya kar rahe the")
+        if (isTopicQuery(normalized)) {
+            return ClassificationResult(
+                intent = IntentType.TOPIC_QUERY,
+                category = MessageCategory.TOPIC_QUERY,
+                confidence = 1.0f,
+                contextReference = contextRef
+            )
+        }
+
         // 8b. Context Query ("mene kya pucha" -> previous user question/message)
         if (isContextQuery(normalized)) {
             return ClassificationResult(
@@ -364,6 +374,19 @@ object IntentClassifier {
         )
         return whyExact.contains(cleaned) ||
                 normalized.matches(Regex("(?i)^(kyo|kyu|kyun|why|aisa kyu|fir kyu|ye kyu|phir kyu|yeh kyu)[?!.]*$"))
+    }
+
+    private fun isTopicQuery(normalized: String): Boolean {
+        val topicPhrases = listOf(
+            "pehle wala topic", "pichla topic", "previous topic", "kis topic par",
+            "kis topic pe", "topic kya tha", "kya topic tha", "topic ke baare mein",
+            "pehle kya baat kar rahe the", "hum pehle kis topic", "kis vishay par",
+            "hum myra me kya kar rahe the", "hum myra mein kya kar rahe the",
+            "myra me kya kar rahe the", "myra mein kya kar rahe the",
+            "hum pehle kya kar rahe the", "pehle hum kya kar rahe the",
+            "पिछला टॉपिक", "किस टॉपिक पर बात कर रहे थे", "टॉपिक क्या था"
+        )
+        return topicPhrases.any { normalized.contains(it) }
     }
 
     private fun isAssistantRecallQuery(normalized: String): Boolean {

@@ -63,7 +63,7 @@ class MyraCore(
     val resultReporter = ResultReporter()
     val responseEngine = MyraResponseEngine(resultReporter, apiKeyStatusProvider = { geminiService.getApiKeyStatus() })
     val conversationContext = ConversationContext()
-    val recentRequestContext = RecentRequestContext(resultReporter)
+    val recentRequestContext: RecentRequestContext get() = conversationContext.recentRequestContext
 
     private val currentRequestId = AtomicLong(0L)
     private val activeJob = AtomicReference<Job?>(null)
@@ -222,9 +222,58 @@ class MyraCore(
                         confidence = 1.0f
                     )
                 }
+                IntentType.TOPIC_QUERY -> {
+                    val topicReply = if (normalized.contains("kis topic par baat kar rahe the") || normalized.contains("pehle wala topic kya tha") || normalized.contains("pichla topic")) {
+                        conversationContext.formatPreviousTopicResponse()
+                    } else if (normalized.contains("hum myra me kya kar rahe the") || normalized.contains("hum myra mein kya kar rahe the") || normalized.contains("myra me kya kar rahe the")) {
+                        val devTopic = conversationContext.topicManager.getTopic(TopicManager.TOPIC_MYRA_DEV)
+                        val devReq = recentRequestContext.findRequestByTopic(TopicManager.TOPIC_MYRA_DEV)
+                        if (devReq != null) {
+                            "हम Myra के विकास और सोर्स कोड पर चर्चा कर रहे थे। पिछला एक्शन था: \"${devReq.rawUserCommand}\"।"
+                        } else if (devTopic != null) {
+                            "हम Myra के विकास और आर्किटेक्चर/सोर्स कोड पर चर्चा कर रहे थे।"
+                        } else {
+                            "हम Myra Android AI Assistant के आर्किटेक्चर और फीचर्स पर काम कर रहे थे।"
+                        }
+                    } else {
+                        conversationContext.formatPreviousTopicResponse()
+                    }
+                    conversationContext.recordAssistantTurn(topicReply, MessageCategory.TOPIC_QUERY)
+                    conversationContext.recordAssistantResponse(topicReply, intent = decision.intent.type, relatedRequestId = requestId)
+                    logDiagnostic("TOPIC_QUERY", "Answering topic query: $topicReply")
+                    return ExecutionResult(
+                        replyText = topicReply,
+                        intent = decision.intent,
+                        actionResult = ActionResult(success = true, isVerified = true, message = topicReply),
+                        decisionSource = DecisionSource.LOCAL_PARSER,
+                        confidence = 1.0f
+                    )
+                }
                 IntentType.EXECUTION_STATUS_QUERY, IntentType.REPORT_LAST_EXECUTION -> {
                     val reportReply = if (decision.intent.targetIndex != null) {
                         recentRequestContext.formatExecutionReportForIndex(decision.intent.targetIndex)
+                    } else if (normalized.contains("video") || normalized.contains("youtube") || normalized.contains("yt") || normalized.contains("वीडियो")) {
+                        // Return to older topic or check specific target app request (e.g., "pehle wale video ka kya hua?")
+                        val videoReq = recentRequestContext.findRequestByApp("youtube") ?: recentRequestContext.findRequestByTopic(TopicManager.TOPIC_YOUTUBE)
+                        if (videoReq != null) {
+                            recentRequestContext.formatReportForRequest(videoReq)
+                        } else {
+                            recentRequestContext.formatLastExecutionReport()
+                        }
+                    } else if (normalized.contains("craftland") || normalized.contains("free fire")) {
+                        val ffReq = recentRequestContext.findRequestByTopic(TopicManager.TOPIC_FREE_FIRE)
+                        if (ffReq != null) {
+                            recentRequestContext.formatReportForRequest(ffReq)
+                        } else {
+                            recentRequestContext.formatLastExecutionReport()
+                        }
+                    } else if (normalized.contains("chrome") || normalized.contains("browser") || normalized.contains("website")) {
+                        val chromeReq = recentRequestContext.findRequestByApp("chrome") ?: recentRequestContext.findRequestByTopic(TopicManager.TOPIC_BROWSER)
+                        if (chromeReq != null) {
+                            recentRequestContext.formatReportForRequest(chromeReq)
+                        } else {
+                            recentRequestContext.formatLastExecutionReport()
+                        }
                     } else {
                         recentRequestContext.formatLastExecutionReport()
                     }

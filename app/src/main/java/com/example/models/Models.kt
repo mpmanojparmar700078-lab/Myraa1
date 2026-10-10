@@ -73,6 +73,7 @@ enum class IntentType {
     META_CONVERSATION,
     IDENTITY_QUESTION,
     ASSISTANT_RECALL_QUERY,
+    TOPIC_QUERY,
     UNKNOWN
 }
 
@@ -98,6 +99,7 @@ enum class MessageCategory {
     PREFERENCE,
     MEMORY_QUERY,
     ASSISTANT_RECALL_QUERY,
+    TOPIC_QUERY,
     UNKNOWN
 }
 
@@ -114,6 +116,13 @@ enum class ApiKeyStatus {
     UNKNOWN
 }
 
+enum class TopicStatus {
+    ACTIVE,
+    PAUSED,
+    COMPLETED,
+    ARCHIVED
+}
+
 data class ConversationMessage(
     val messageId: String = java.util.UUID.randomUUID().toString(),
     val timestamp: Long = System.currentTimeMillis(),
@@ -124,7 +133,8 @@ data class ConversationMessage(
     var response: String? = null,
     var relatedRequestId: Long? = null,
     val conversationId: String = "default",
-    var responseSource: ResponseSource? = null
+    var responseSource: ResponseSource? = null,
+    var topicId: String? = null
 )
 
 enum class ResponseSource {
@@ -166,13 +176,15 @@ enum class ContextReferenceType {
     REQUEST_INDEX,
     LAST_REQUEST,
     LAST_FAILURE,
-    RELATIVE
+    RELATIVE,
+    TOPIC
 }
 
 data class ContextReference(
     val type: ContextReferenceType,
     val index: Int? = null,
-    val rawRef: String? = null
+    val rawRef: String? = null,
+    val topicId: String? = null
 )
 
 data class ParsedCommand(
@@ -325,7 +337,9 @@ data class ParsedIntent(
     val referenceType: String? = null,
     val userCorrection: String? = null,
     val executionPreference: String? = null,
-    val category: MessageCategory = MessageCategory.UNKNOWN
+    val category: MessageCategory = MessageCategory.UNKNOWN,
+    val topicLabel: String? = null,
+    val topicId: String? = null
 )
 
 enum class AssistantState(
@@ -437,4 +451,15 @@ data class DiagnosticLog(
     val timestamp: Long = System.currentTimeMillis(),
     val tag: String,
     val message: String
+)
+
+data class TopicRecord(
+    val topicId: String,
+    val topicLabel: String,
+    val createdAt: Long = System.currentTimeMillis(),
+    var lastActiveAt: Long = System.currentTimeMillis(),
+    var topicStatus: TopicStatus = TopicStatus.ACTIVE,
+    val relatedMessageIds: MutableList<String> = mutableListOf(),
+    val relatedRequestIds: MutableList<Long> = mutableListOf(),
+    val summary: String? = null
 )

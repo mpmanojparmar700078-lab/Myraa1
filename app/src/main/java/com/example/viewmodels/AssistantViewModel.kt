@@ -42,6 +42,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         learnedSkillDao = db.learnedSkillDao(),
         failedStrategyDao = db.failedStrategyDao(),
         learnedFactDao = db.learnedFactDao(),
+        topicDao = db.topicDao(),
         context = application
     )
 

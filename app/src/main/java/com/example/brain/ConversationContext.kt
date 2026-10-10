@@ -22,7 +22,8 @@ import java.util.concurrent.ConcurrentLinkedDeque
  * ConversationHistory instead of Command History.
  */
 class ConversationContext(
-    val recentRequestContext: RecentRequestContext = RecentRequestContext()
+    val recentRequestContext: RecentRequestContext = RecentRequestContext(),
+    val topicManager: TopicManager = TopicManager()
 ) {
     val conversationHistory = ConcurrentLinkedDeque<ConversationMessage>()
     val executionHistory = ConcurrentLinkedDeque<DetailedExecutionResult>()
@@ -51,40 +52,51 @@ class ConversationContext(
     fun recordUserMessage(
         message: String,
         normalized: String = TextNormalizer.normalize(message),
-        intent: IntentType = IntentType.UNKNOWN
+        intent: IntentType = IntentType.UNKNOWN,
+        topicId: String? = null
     ): ConversationMessage {
         lastUserMessage = message
+        val resolvedTopic = topicId ?: topicManager.resolveTopicForQuery(normalized, message).topicId
         val convMsg = ConversationMessage(
             role = MessageRole.USER,
             rawText = message,
             normalizedText = normalized,
-            intent = intent
+            intent = intent,
+            topicId = resolvedTopic
         )
         conversationHistory.addLast(convMsg)
+        topicManager.associateMessage(resolvedTopic, convMsg.messageId)
         while (conversationHistory.size > 50) {
             conversationHistory.removeFirst()
         }
         return convMsg
     }
 
-    fun recordUserTurn(message: String, intent: ParsedIntent? = null, category: com.example.models.MessageCategory? = null) {
+    fun recordUserTurn(message: String, intent: ParsedIntent? = null, category: com.example.models.MessageCategory? = null, topicId: String? = null) {
         lastUserMessage = message
+        val normalized = TextNormalizer.normalize(message)
+        val resolvedTopic = topicId ?: intent?.topicId ?: topicManager.resolveTopicForQuery(normalized, message).topicId
         val last = conversationHistory.lastOrNull { it.role == MessageRole.USER }
         val intType = intent?.type ?: IntentType.UNKNOWN
         if (last != null && last.rawText == message) {
             if (intType != IntentType.UNKNOWN) {
                 last.intent = intType
             }
+            if (last.topicId == null) {
+                last.topicId = resolvedTopic
+                topicManager.associateMessage(resolvedTopic, last.messageId)
+            }
             return
         }
-        val normalized = TextNormalizer.normalize(message)
         val convMsg = ConversationMessage(
             role = MessageRole.USER,
             rawText = message,
             normalizedText = normalized,
-            intent = intType
+            intent = intType,
+            topicId = resolvedTopic
         )
         conversationHistory.addLast(convMsg)
+        topicManager.associateMessage(resolvedTopic, convMsg.messageId)
         while (conversationHistory.size > 50) {
             conversationHistory.removeFirst()
         }
@@ -94,14 +106,17 @@ class ConversationContext(
         text: String,
         confirmation: PendingConfirmation? = null,
         intent: IntentType = IntentType.UNKNOWN,
-        relatedRequestId: Long? = null
+        relatedRequestId: Long? = null,
+        topicId: String? = null
     ): ConversationMessage {
         lastAssistantMessage = text
         pendingConfirmation = confirmation
+        val currentTopicId = topicId ?: topicManager.getActiveTopicId()
         val last = conversationHistory.lastOrNull { it.role == MessageRole.ASSISTANT }
         if (last != null && last.rawText == text && (System.currentTimeMillis() - last.timestamp) < 3000) {
             if (intent != IntentType.UNKNOWN) last.intent = intent
             if (relatedRequestId != null) last.relatedRequestId = relatedRequestId
+            if (last.topicId == null) last.topicId = currentTopicId
             return last
         }
         val convMsg = ConversationMessage(
@@ -110,9 +125,11 @@ class ConversationContext(
             normalizedText = text,
             intent = intent,
             response = text,
-            relatedRequestId = relatedRequestId
+            relatedRequestId = relatedRequestId,
+            topicId = currentTopicId
         )
         conversationHistory.addLast(convMsg)
+        topicManager.associateMessage(currentTopicId, convMsg.messageId)
         while (conversationHistory.size > 50) {
             conversationHistory.removeFirst()
         }
@@ -146,8 +163,10 @@ class ConversationContext(
         query: String?,
         plannedActions: List<String>,
         tasks: List<RecordedTask> = emptyList(),
-        metaInstruction: String? = null
+        metaInstruction: String? = null,
+        topicId: String? = null
     ): RecordedRequest {
+        val resolvedTopic = topicId ?: intent.topicId ?: topicManager.resolveTopicForQuery(normalizedCommand, rawCommand).topicId
         val req = recentRequestContext.recordNewRequest(
             requestId = requestId,
             rawCommand = rawCommand,
@@ -157,9 +176,11 @@ class ConversationContext(
             query = query,
             plannedActions = plannedActions,
             tasks = tasks,
-            metaInstruction = metaInstruction
+            metaInstruction = metaInstruction,
+            topicId = resolvedTopic
         )
         currentRequest = req
+        topicManager.associateRequest(resolvedTopic, requestId)
         return req
     }
 
@@ -335,12 +356,20 @@ class ConversationContext(
         }
     }
 
+    fun formatPreviousTopicResponse(): String = topicManager.formatPreviousTopicResponse()
+
+    fun formatAllTopicsSummary(): String = topicManager.formatAllTopicsSummary()
+
     /**
      * Builds a bounded, privacy-filtered context to send to Gemini for normal conversation.
      * Never exposes API keys or unbounded history.
      */
     fun buildBoundedContext(currentQuery: String, maxTurns: Int = 6): String {
         val sb = StringBuilder()
+
+        // 0. Active Topic
+        val activeTopic = topicManager.getActiveTopic()
+        sb.append("Current Topic: ${activeTopic.topicLabel}\n\n")
 
         // 1. Recent conversation history
         val historyList = conversationHistory.toList()
@@ -387,5 +416,6 @@ class ConversationContext(
         conversationHistory.clear()
         executionHistory.clear()
         recentRequestContext.clearHistory()
+        topicManager.clear()
     }
 }

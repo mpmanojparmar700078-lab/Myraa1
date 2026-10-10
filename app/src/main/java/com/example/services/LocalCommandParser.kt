@@ -641,6 +641,29 @@ class LocalCommandParser {
             )
         }
 
+        // 1b. TOPIC_QUERY ("pehle wala topic kya tha", "hum kis topic par baat kar rahe the", "hum myra me kya kar rahe the")
+        val topicPhrases = listOf(
+            "pehle wala topic", "pichla topic", "previous topic", "kis topic par",
+            "kis topic pe", "topic kya tha", "kya topic tha", "topic ke baare mein",
+            "pehle kya baat kar rahe the", "hum pehle kis topic", "kis vishay par",
+            "hum myra me kya kar rahe the", "hum myra mein kya kar rahe the",
+            "myra me kya kar rahe the", "myra mein kya kar rahe the",
+            "hum pehle kya kar rahe the", "pehle hum kya kar rahe the",
+            "पिछला टॉपिक", "किस टॉपिक पर बात कर रहे थे", "टॉपिक क्या था"
+        )
+        if (topicPhrases.any { normalized.contains(it) }) {
+            return LocalCommandResult(
+                handled = true,
+                intent = ParsedIntent(
+                    type = IntentType.TOPIC_QUERY,
+                    confidence = 1.0f,
+                    category = MessageCategory.TOPIC_QUERY
+                ),
+                responseText = "विषय (टॉपिक) का संदर्भ जाँचा जा रहा है...",
+                category = MessageCategory.TOPIC_QUERY
+            )
+        }
+
         // 2. WHY_QUERY ("kyo", "kyu", "why?", "aisa kyu?")
         val cleanedWhy = normalized.trim().removeSuffix("?").removeSuffix("!").removeSuffix("।").trim()
         val whyExact = setOf(

@@ -70,6 +70,7 @@ class MyraResponseEngine(
                 )
             }
             MessageCategory.CONTEXT_QUESTION -> generateContextReportResponse(intent, context, requestId)
+            MessageCategory.TOPIC_QUERY -> generateTopicQueryResponse(intent, context, requestId)
             MessageCategory.EXECUTION_STATUS -> generateExecutionReportResponse(intent, context, executionResult, requestId)
             MessageCategory.FAILURE_FEEDBACK -> generateFailureFeedbackResponse(context, requestId)
             MessageCategory.RETRY_REQUEST -> generateRetryResponse(context, requestId)
@@ -204,12 +205,28 @@ class MyraResponseEngine(
             IntentType.RECALL_REQUEST -> {
                 context.formatPreviousUserMessageResponse()
             }
+            IntentType.TOPIC_QUERY -> {
+                context.formatPreviousTopicResponse()
+            }
             else -> {
                 context.formatRecallMessage()
             }
         }
         return GeneratedResponse(
             text = report,
+            responseType = ResponseType.CONTEXT_REPORT,
+            requestId = requestId
+        )
+    }
+
+    private fun generateTopicQueryResponse(
+        intent: ParsedIntent,
+        context: ConversationContext,
+        requestId: Long
+    ): GeneratedResponse {
+        val text = context.formatPreviousTopicResponse()
+        return GeneratedResponse(
+            text = text,
             responseType = ResponseType.CONTEXT_REPORT,
             requestId = requestId
         )
