@@ -29,7 +29,7 @@ class GeminiService(private val getCustomApiKey: () -> String) {
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(45, TimeUnit.SECONDS)
         .build()
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
@@ -154,7 +154,7 @@ class GeminiService(private val getCustomApiKey: () -> String) {
                             GeminiErrorType.SERVER_ERROR -> {
                                 if (attempt5xx < MAX_5XX_RETRIES) {
                                     attempt5xx++
-                                    val backoffMs = 1200L * attempt5xx
+                                    val backoffMs = 1000L * (1L shl (attempt5xx - 1)) + Random.nextLong(200, 700)
                                     Log.d(TAG, "Server error ($code). Retrying attempt $attempt5xx in ${backoffMs}ms...")
                                     delay(backoffMs)
                                     continue
@@ -205,64 +205,86 @@ class GeminiService(private val getCustomApiKey: () -> String) {
             return@withContext Pair(false, "API Key खाली है। कृपया Google AI Studio से अपनी key डालें।")
         }
 
-        val testModel = GeminiConfig.DEFAULT_MODEL
-        Log.d(TAG, "Model = $testModel")
-        Log.d(TAG, "Request started (Validation)")
+        var lastError: GeminiErrorDetails? = null
+        var lastModel = GeminiConfig.DEFAULT_MODEL
 
-        try {
-            val url = GeminiConfig.getGenerateContentUrl(testModel, trimmed)
-            val requestJson = JSONObject().apply {
-                val contents = JSONArray().apply {
-                    put(JSONObject().apply {
-                        put("role", "user")
-                        put("parts", JSONArray().apply {
-                            put(JSONObject().apply { put("text", "Say OK") })
-                        })
-                    })
-                }
-                put("contents", contents)
-            }
-            val body = requestJson.toString().toRequestBody(jsonMediaType)
-            val request = Request.Builder().url(url).post(body).build()
-
-            client.newCall(request).execute().use { response ->
-                val code = response.code
-                val responseBody = response.body?.string() ?: ""
-
-                if (response.isSuccessful) {
-                    Log.d(TAG, "Response = 200 (Validation Success)")
-                    Pair(true, "API Key मान्य (Valid) है और सक्रिय रूप से कनेक्ट हो गई! (Model: $testModel)")
-                } else {
-                    val errorDetails = parseErrorResponse(code, responseBody)
-                    Log.d(TAG, "HTTP $code Reason = ${errorDetails.type}")
-
-                    val msg = when (errorDetails.type) {
-                        GeminiErrorType.MODEL_NOT_FOUND ->
-                            "अमान्य मॉडल ($code - MODEL_NOT_FOUND): मॉडल '$testModel' उपलब्ध नहीं है।"
-                        GeminiErrorType.INVALID_API_KEY ->
-                            "अमान्य API Key ($code - INVALID_API_KEY): ${errorDetails.userFriendlyMessage}"
-                        GeminiErrorType.RATE_LIMITED ->
-                            "रेट लिमिट ($code - RATE_LIMITED): API कोटा समाप्त हो गया है। कृपया बाद में प्रयास करें।"
-                        GeminiErrorType.SERVER_ERROR ->
-                            "सर्वर त्रुटि ($code - SERVER_ERROR): Google सर्वर अस्थायी रूप से अनुपलब्ध है।"
-                        GeminiErrorType.NETWORK_ERROR ->
-                            "नेटवर्क त्रुटि (NETWORK_ERROR): कनेक्शन जांचें।"
-                        GeminiErrorType.UNKNOWN_ERROR ->
-                            "त्रुटि ($code - UNKNOWN_ERROR): ${errorDetails.userFriendlyMessage}"
+        // A temporary 503 on the primary model must not mark a usable key as invalid.
+        for (model in GeminiConfig.FALLBACK_MODELS.distinct()) {
+            lastModel = model
+            var attempt5xx = 0
+            var attempt429 = 0
+            while (true) {
+                currentCoroutineContext().ensureActive()
+                try {
+                    val url = GeminiConfig.getGenerateContentUrl(model, trimmed)
+                    val requestJson = JSONObject().apply {
+                        put("contents", JSONArray().put(JSONObject().apply {
+                            put("role", "user")
+                            put("parts", JSONArray().put(JSONObject().put("text", "Reply with OK")))
+                        }))
                     }
-                    Pair(false, msg)
+                    val request = Request.Builder().url(url)
+                        .post(requestJson.toString().toRequestBody(jsonMediaType)).build()
+                    val result = client.newCall(request).execute().use { response ->
+                        Pair(response.code, response.body?.string() ?: "")
+                    }
+                    val (code, responseBody) = result
+                    if (code in 200..299) {
+                        val json = JSONObject(responseBody)
+                        val candidates = json.optJSONArray("candidates")
+                        val parts = candidates?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")
+                        val reply = parts?.optJSONObject(0)?.optString("text", "").orEmpty()
+                        if (reply.isNotBlank()) {
+                            return@withContext Pair(true, "API Key valid hai aur Gemini se connect ho gayi. Model: $model")
+                        }
+                        lastError = GeminiErrorDetails(GeminiErrorType.UNKNOWN_ERROR, code, responseBody, "Google API ka response khaali tha.")
+                        break
+                    }
+
+                    val details = parseErrorResponse(code, responseBody)
+                    lastError = details
+                    Log.w(TAG, "Validation failed for $model: HTTP $code (${details.type})")
+                    when (details.type) {
+                        GeminiErrorType.INVALID_API_KEY -> {
+                            return@withContext Pair(false, "API Key invalid hai ($code). Google AI Studio se key dobara check karein.")
+                        }
+                        GeminiErrorType.SERVER_ERROR -> {
+                            if (attempt5xx < MAX_5XX_RETRIES) {
+                                attempt5xx++
+                                delay(1000L * (1L shl (attempt5xx - 1)) + Random.nextLong(200, 700))
+                                continue
+                            }
+                        }
+                        GeminiErrorType.RATE_LIMITED -> {
+                            if (attempt429 < MAX_429_RETRIES) {
+                                attempt429++
+                                delay(1000L * attempt429 + Random.nextLong(200, 700))
+                                continue
+                            }
+                        }
+                        GeminiErrorType.MODEL_NOT_FOUND, GeminiErrorType.NETWORK_ERROR, GeminiErrorType.UNKNOWN_ERROR -> Unit
+                    }
+                    break
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: IOException) {
+                    lastError = GeminiErrorDetails(GeminiErrorType.NETWORK_ERROR, null, e.localizedMessage ?: "Network error", "Internet connection check karein.")
+                    break
+                } catch (e: Exception) {
+                    lastError = GeminiErrorDetails(GeminiErrorType.UNKNOWN_ERROR, null, e.localizedMessage ?: "Unknown error", e.localizedMessage ?: "Unknown API error")
+                    break
                 }
             }
-        } catch (e: CancellationException) {
-            Log.d(TAG, "Validation request cancelled.")
-            throw e
-        } catch (e: IOException) {
-            Log.d(TAG, "Network error during validation")
-            Pair(false, "नेटवर्क त्रुटि (NETWORK_ERROR): इंटरनेट कनेक्शन चेक करें।")
-        } catch (e: Exception) {
-            Log.d(TAG, "Validation failed: ${e.localizedMessage}")
-            Pair(false, "कनेक्शन त्रुटि: ${e.localizedMessage ?: "इंटरनेट कनेक्शन चेक करें"}")
         }
+
+        val message = when (lastError?.type) {
+            GeminiErrorType.SERVER_ERROR -> "Google server abhi busy/unavailable hai (503/5xx). API Key ko invalid nahi maana gaya; kuch der baad phir test karein. Last model: $lastModel."
+            GeminiErrorType.RATE_LIMITED -> "Gemini quota/rate limit hit hui (429). Thodi der baad retry karein. Last model: $lastModel."
+            GeminiErrorType.NETWORK_ERROR -> "Network error: internet connection check karein."
+            GeminiErrorType.MODEL_NOT_FOUND -> "Configured Gemini models available nahi mile. App model configuration update karni hogi."
+            else -> "Gemini connection test complete nahi hua. ${lastError?.userFriendlyMessage ?: "Please retry."}"
+        }
+        Pair(false, message)
     }
 
     private fun parseErrorResponse(code: Int, responseBody: String): GeminiErrorDetails {
