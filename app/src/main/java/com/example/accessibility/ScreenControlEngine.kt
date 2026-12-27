@@ -154,6 +154,7 @@ class ScreenControlEngine(
     }
 
     suspend fun waitForPackage(targetPackage: String, timeoutMs: Long = 2000L): Boolean {
+        if (!isAccessibilityActive) return false
         val startTime = System.currentTimeMillis()
         while (System.currentTimeMillis() - startTime < timeoutMs) {
             val snapshot = getCurrentSnapshot()
@@ -170,6 +171,7 @@ class ScreenControlEngine(
         intervalMs: Long = 300L,
         condition: (com.example.models.ScreenSnapshot) -> Boolean
     ): Boolean {
+        if (!isAccessibilityActive) return false
         val startTime = System.currentTimeMillis()
         while (System.currentTimeMillis() - startTime < timeoutMs) {
             val snapshot = getCurrentSnapshot()

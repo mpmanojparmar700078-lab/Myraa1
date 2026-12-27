@@ -28,24 +28,31 @@ class ConversationContext(
     val conversationHistory = ConcurrentLinkedDeque<ConversationMessage>()
     val executionHistory = ConcurrentLinkedDeque<DetailedExecutionResult>()
 
+    @Volatile
     var lastUserMessage: String? = null
         private set
 
+    @Volatile
     var lastAssistantMessage: String? = null
         private set
 
+    @Volatile
     var currentRequest: RecordedRequest? = null
         private set
 
+    @Volatile
     var lastExecutionResult: DetailedExecutionResult? = null
         private set
 
+    @Volatile
     var lastFailure: DetailedExecutionResult? = null
         private set
 
+    @Volatile
     var pendingConfirmation: PendingConfirmation? = null
         private set
 
+    @Volatile
     var pendingClarification: String? = null
         private set
 
@@ -365,9 +372,7 @@ class ConversationContext(
                 failureReason = reason,
                 summary = "काम पूरा नहीं हुआ"
             )
-            lastFailure = failedResult
-            lastExecutionResult = failedResult
-            executionHistory.addLast(failedResult)
+            recordExecutionResult(failedResult)
         }
     }
 
@@ -386,9 +391,7 @@ class ConversationContext(
                 failureReason = "Intent misclassified: $correction",
                 summary = "कमांड को गलत समझा गया था"
             )
-            lastFailure = misResult
-            lastExecutionResult = misResult
-            executionHistory.addLast(misResult)
+            recordExecutionResult(misResult)
         }
     }
 

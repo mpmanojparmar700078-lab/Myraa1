@@ -270,9 +270,14 @@ class RecentRequestContext(
 
     fun formatLastFailureExplanation(): String {
         val last = getLastRequest() ?: return "कोई पिछला असफल अनुरोध नहीं मिला।"
-        val failedTask = last.tasks.firstOrNull { it.state == RequestState.FAILED || it.state == RequestState.PARTIAL_SUCCESS }
+        val targetReq = if (last.currentState == RequestState.FAILED || last.currentState == RequestState.PARTIAL_SUCCESS) {
+            last
+        } else {
+            getLastFailedRequest() ?: return "कोई पिछला असफल अनुरोध नहीं मिला।"
+        }
+        val failedTask = targetReq.tasks.firstOrNull { it.state == RequestState.FAILED || it.state == RequestState.PARTIAL_SUCCESS }
         val reason = failedTask?.finalResult?.failureReason
-            ?: last.finalResult?.failureReason
+            ?: targetReq.finalResult?.failureReason
             ?: "एक्सेसिबिलिटी स्क्रीन पर लक्ष्य वीडियो या प्लेयर नहीं मिला, या स्क्रीन लोड होने में देरी हुई।"
         return "पिछला काम पूरा न होने का कारण: $reason"
     }
@@ -317,5 +322,6 @@ class RecentRequestContext(
 
     fun clearHistory() {
         history.clear()
+        structuredHistory.clear()
     }
 }

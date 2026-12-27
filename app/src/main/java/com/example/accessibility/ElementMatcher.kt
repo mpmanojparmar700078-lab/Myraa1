@@ -56,11 +56,13 @@ class ElementMatcher {
         return candidates.maxByOrNull { it.score }
     }
 
-    private fun findClickableAncestor(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+    private fun findClickableAncestor(node: AccessibilityNodeInfo, maxDepth: Int = 5): AccessibilityNodeInfo? {
         var parent = node.parent
-        while (parent != null) {
+        var depth = 0
+        while (parent != null && depth < maxDepth) {
             if (parent.isClickable) return parent
             parent = parent.parent
+            depth++
         }
         return null
     }

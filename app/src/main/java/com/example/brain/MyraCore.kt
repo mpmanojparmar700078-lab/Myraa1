@@ -27,6 +27,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
@@ -55,6 +56,23 @@ class MyraCore(
     companion object {
         private const val TAG = "MyraCore"
         private const val MAX_LOOP_RETRIES = 3
+
+        internal fun computeExecutionStatus(finalState: RequestState, result: ActionResult): ExecutionStatus {
+            return when (finalState) {
+                RequestState.SUCCESS, RequestState.REQUEST_SUCCEEDED, RequestState.ACTION_SUCCEEDED ->
+                    if (result.isVerified || (result.success && !result.partial)) ExecutionStatus.SUCCESS else ExecutionStatus.PARTIAL_SUCCESS
+                RequestState.PARTIAL_SUCCESS, RequestState.ACTION_STARTED -> ExecutionStatus.PARTIAL_SUCCESS
+                RequestState.CANCELLED -> ExecutionStatus.CANCELLED
+                RequestState.FAILED, RequestState.STEP_FAILED, RequestState.REQUEST_FAILED -> ExecutionStatus.FAILED
+                else -> if (result.success && result.isVerified) {
+                    ExecutionStatus.SUCCESS
+                } else if (result.partial || result.success) {
+                    ExecutionStatus.PARTIAL_SUCCESS
+                } else {
+                    ExecutionStatus.FAILED
+                }
+            }
+        }
     }
 
     private val confidenceEngine = ConfidenceEngine()
@@ -69,7 +87,7 @@ class MyraCore(
     private val activeJob = AtomicReference<Job?>(null)
 
     // Anti-loop tracking: command -> consecutive failure count
-    private val commandFailureTracker = mutableMapOf<String, Int>()
+    private val commandFailureTracker = ConcurrentHashMap<String, Int>()
 
     private val _diagnosticLogs = MutableStateFlow<List<DiagnosticLog>>(emptyList())
     val diagnosticLogs: StateFlow<List<DiagnosticLog>> = _diagnosticLogs.asStateFlow()
@@ -320,7 +338,7 @@ class MyraCore(
                 }
                 IntentType.REPORT_FAILURE -> {
                     val lastReq = recentRequestContext.getLastRequest()
-                    recentRequestContext.markLastRequestFailed(rawQuery)
+                    conversationContext.markLastRequestFailed(rawQuery)
                     if (lastReq != null) {
                         learningEngine.recordCorrection(
                             userQuery = lastReq.rawUserCommand,
@@ -342,7 +360,7 @@ class MyraCore(
                 IntentType.CORRECT_PREVIOUS_RESULT -> {
                     val lastReq = recentRequestContext.getLastRequest()
                     val correctionText = decision.intent.userCorrection ?: rawQuery
-                    recentRequestContext.markLastRequestMisinterpreted(correctionText)
+                    conversationContext.markLastRequestMisinterpreted(correctionText)
                     if (lastReq != null) {
                         learningEngine.recordCorrection(
                             userQuery = lastReq.rawUserCommand,
@@ -587,7 +605,7 @@ class MyraCore(
                     target = decision.intent.app ?: decision.intent.target ?: decision.intent.query,
                     currentState = finalState,
                     verificationStatus = result.isVerified,
-                    finalStatus = if (result.success && result.isVerified) ExecutionStatus.SUCCESS else if (result.success) ExecutionStatus.PARTIAL_SUCCESS else ExecutionStatus.FAILED,
+                    finalStatus = computeExecutionStatus(finalState, result),
                     summary = finalReply,
                     failureReason = result.error
                 )
@@ -619,6 +637,19 @@ class MyraCore(
         } catch (e: CancellationException) {
             logDiagnostic("MYRA_CORE", "Request #$requestId was cancelled during execution.")
             recentRequestContext.updateRequestState(requestId, RequestState.CANCELLED)
+            conversationContext.recordExecutionResult(
+                DetailedExecutionResult(
+                    requestId = requestId,
+                    userCommand = rawQuery,
+                    intent = conversationContext.currentRequest?.takeIf { it.requestId == requestId }?.intent
+                        ?: ParsedIntent(type = IntentType.UNKNOWN),
+                    currentState = RequestState.CANCELLED,
+                    verificationStatus = false,
+                    finalStatus = ExecutionStatus.CANCELLED,
+                    summary = "कमांड रद्द कर दी गई थी।",
+                    failureReason = "Cancelled by user or lifecycle"
+                )
+            )
             throw e
         } catch (e: Exception) {
             val safeError = PrivacyFilter.redactSensitive(e.message ?: "Unknown error")
@@ -1263,17 +1294,31 @@ class MyraCore(
             )
         )
         conversationContext.recordAssistantResponse(challengeReply, intent = intent.type, relatedRequestId = requestId)
+        val challengeActionResult = ActionResult(
+            success = allVerified,
+            partial = anyVerified && !allVerified,
+            isVerified = allVerified,
+            message = challengeReply,
+            executionSteps = steps
+        )
+        conversationContext.recordExecutionResult(
+            DetailedExecutionResult(
+                requestId = requestId,
+                userCommand = rawQuery,
+                intent = intent,
+                target = "Chrome",
+                currentState = overallState,
+                verificationStatus = allVerified,
+                finalStatus = computeExecutionStatus(overallState, challengeActionResult),
+                summary = challengeReply,
+                failureReason = if (!allVerified) steps.filterNot { it.verification }.joinToString(", ") { it.action } else null
+            )
+        )
 
         return ExecutionResult(
             replyText = challengeReply,
             intent = intent,
-            actionResult = ActionResult(
-                success = allVerified,
-                partial = anyVerified && !allVerified,
-                isVerified = allVerified,
-                message = challengeReply,
-                executionSteps = steps
-            ),
+            actionResult = challengeActionResult,
             decisionSource = DecisionSource.LOCAL_PARSER,
             confidence = 1.0f,
             overallStatus = overallState,

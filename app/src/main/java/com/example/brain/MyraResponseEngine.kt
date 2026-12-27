@@ -104,10 +104,20 @@ class MyraResponseEngine(
         }
     }
 
+    private fun missingOrInvalidKeyMessage(includeIdentityIntro: Boolean = false): String {
+        val status = apiKeyStatusProvider?.invoke() ?: ApiKeyStatus.NOT_CONFIGURED
+        val prefix = if (includeIdentityIntro) "मैं Myra हूँ, आपका AI Assistant। " else ""
+        return if (status == ApiKeyStatus.INVALID) {
+            "${prefix}Gemini API key अमान्य (invalid) है। कृपया सेटिंग्स में जाकर अपनी सही Gemini API Key दर्ज करें।"
+        } else {
+            "${prefix}Gemini API key कॉन्फ़िगर नहीं है। सामान्य बातचीत और AI उत्तर के लिए कृपया सेटिंग्स में जाकर अपनी Gemini API Key दर्ज करें।"
+        }
+    }
+
     private fun generateGreetingResponse(requestId: Long): GeneratedResponse {
         val isMissingKey = apiKeyStatusProvider != null && apiKeyStatusProvider.invoke() != ApiKeyStatus.CONFIGURED
         val text = if (isMissingKey) {
-            "Gemini API key कॉन्फ़िगर नहीं है। सामान्य बातचीत और AI उत्तर के लिए कृपया सेटिंग्स में जाकर अपनी Gemini API Key दर्ज करें।"
+            missingOrInvalidKeyMessage()
         } else {
             "नमस्ते! मैं यहाँ हूँ। बताइए, क्या करना है?"
         }
@@ -122,7 +132,7 @@ class MyraResponseEngine(
         val isMissingKey = apiKeyStatusProvider != null && apiKeyStatusProvider.invoke() != ApiKeyStatus.CONFIGURED
         if (isMissingKey) {
             return GeneratedResponse(
-                text = "Gemini API key कॉन्फ़िगर नहीं है। सामान्य बातचीत और AI उत्तर के लिए कृपया सेटिंग्स में जाकर अपनी Gemini API Key दर्ज करें।",
+                text = missingOrInvalidKeyMessage(),
                 responseType = ResponseType.CONVERSATION,
                 requestId = requestId
             )
@@ -150,7 +160,7 @@ class MyraResponseEngine(
     fun generateIdentityResponse(requestId: Long): GeneratedResponse {
         val isMissingKey = apiKeyStatusProvider != null && apiKeyStatusProvider.invoke() != ApiKeyStatus.CONFIGURED
         val text = if (isMissingKey) {
-            "मैं Myra हूँ, आपका AI Assistant। सामान्य बातचीत और AI उत्तर के लिए कृपया सेटिंग्स में जाकर अपनी Gemini API Key दर्ज करें।"
+            missingOrInvalidKeyMessage(includeIdentityIntro = true)
         } else {
             "मैं Myra हूँ, आपका AI assistant। मैं आपकी बातचीत समझने और आपके निर्देशों के अनुसार मदद करने के लिए हूँ।"
         }
@@ -175,7 +185,7 @@ class MyraResponseEngine(
         }
         val isMissingKey = apiKeyStatusProvider != null && apiKeyStatusProvider.invoke() != ApiKeyStatus.CONFIGURED
         val text = if (isMissingKey) {
-            "Gemini API key कॉन्फ़िगर नहीं है। सामान्य बातचीत और AI उत्तर के लिए कृपया सेटिंग्स में जाकर अपनी Gemini API Key दर्ज करें।"
+            missingOrInvalidKeyMessage()
         } else {
             "मैं आपकी डिवाइस पर ऐप्स खोलने, सर्च करने और टास्क ऑटोमेट करने में मदद कर सकती हूँ। बताइए क्या करूँ?"
         }
@@ -523,11 +533,6 @@ class MyraResponseEngine(
             }
         }
 
-        val text = descriptions.joinToString("लेकिन ", postfix = "।") { "$it, " }
-            .replace(", लेकिन ", ", लेकिन ")
-            .replace(Regex("\\s+"), " ")
-            .trim()
-
         return GeneratedResponse(
             text = if (descriptions.size == 2) {
                 "${descriptions[0]}, लेकिन ${descriptions[1]}।"
@@ -554,8 +559,18 @@ class MyraResponseEngine(
             (result.intent.type == IntentType.SEARCH_AND_PLAY && !result.verificationStatus) ||
             result.isSearchOnlyStarted
         ) {
-            val q = result.intent.query ?: "वीडियो"
-            return "मैंने YouTube पर '$q' की खोज शुरू की, लेकिन वीडियो play होना verify नहीं हो पाया (पुष्टि नहीं हुई)।"
+            val isYouTubeFlow = result.intent.type == IntentType.SEARCH_AND_PLAY ||
+                result.intent.type == IntentType.YOUTUBE_SEARCH_AND_PLAY ||
+                result.intent.type == IntentType.YOUTUBE_SEARCH ||
+                result.isSearchOnlyStarted ||
+                result.target?.equals("youtube", ignoreCase = true) == true
+            return if (isYouTubeFlow) {
+                val q = result.intent.query ?: "वीडियो"
+                "मैंने YouTube पर '$q' की खोज शुरू की, लेकिन वीडियो play होना verify नहीं हो पाया (पुष्टि नहीं हुई)।"
+            } else {
+                result.summary?.takeIf { it.isNotBlank() }
+                    ?: "कार्य आंशिक रूप से पूरा हुआ, लेकिन अंतिम सत्यापन अधूरा रहा।"
+            }
         }
 
         if (result.finalStatus == ExecutionStatus.SUCCESS && result.verificationStatus) {
