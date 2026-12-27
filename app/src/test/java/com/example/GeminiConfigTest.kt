@@ -2,6 +2,7 @@ package com.example
 
 import com.example.services.GeminiConfig
 import com.example.services.GeminiErrorType
+import com.example.services.GeminiService
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -32,4 +33,34 @@ class GeminiConfigTest {
         assertTrue(types.contains("SERVER_ERROR"))
         assertTrue(types.contains("UNKNOWN_ERROR"))
     }
+    @Test
+    fun testGeminiValidationClassifiesTransientFailuresWithoutRejectingKey() {
+        val service = GeminiService { "TEST_KEY" }
+
+        val serverError = service.parseErrorResponse(
+            503,
+            """{"error":{"message":"Service temporarily unavailable"}}"""
+        )
+        assertEquals(GeminiErrorType.SERVER_ERROR, serverError.type)
+        assertEquals(503, serverError.httpCode)
+
+        val rateLimit = service.parseErrorResponse(
+            429,
+            """{"error":{"message":"Quota exceeded"}}"""
+        )
+        assertEquals(GeminiErrorType.RATE_LIMITED, rateLimit.type)
+        assertEquals(429, rateLimit.httpCode)
+    }
+
+    @Test
+    fun testGeminiValidationClassifiesInvalidCredentialsSeparately() {
+        val service = GeminiService { "TEST_KEY" }
+        val invalidKey = service.parseErrorResponse(
+            403,
+            """{"error":{"message":"API key not valid"}}"""
+        )
+
+        assertEquals(GeminiErrorType.INVALID_API_KEY, invalidKey.type)
+    }
+
 }

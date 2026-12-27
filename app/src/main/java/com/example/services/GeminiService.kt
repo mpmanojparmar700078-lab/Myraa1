@@ -260,72 +260,112 @@ class GeminiService(private val getCustomApiKey: () -> String) {
         var lastError: GeminiErrorDetails? = null
         var lastModelTried = GeminiConfig.DEFAULT_MODEL
 
-        for (testModel in GeminiConfig.FALLBACK_MODELS) {
+        // Retry transient errors per model, then move to the next configured fallback.
+        // A temporary 429/5xx response must never be treated as an invalid API key.
+        for (testModel in GeminiConfig.FALLBACK_MODELS.distinct()) {
             currentCoroutineContext().ensureActive()
             lastModelTried = testModel
-            Log.d(TAG, "Model = $testModel | Request started (Validation)")
+            var attempt429 = 0
+            var attempt5xx = 0
 
-            try {
-                val url = GeminiConfig.getGenerateContentUrl(testModel, trimmed)
-                val requestJson = JSONObject().apply {
-                    val contents = JSONArray().apply {
-                        put(JSONObject().apply {
+            while (true) {
+                currentCoroutineContext().ensureActive()
+                Log.d(TAG, "Model = $testModel | Request started (Validation)")
+
+                try {
+                    val url = GeminiConfig.getGenerateContentUrl(testModel, trimmed)
+                    val requestJson = JSONObject().apply {
+                        put("contents", JSONArray().put(JSONObject().apply {
                             put("role", "user")
-                            put("parts", JSONArray().apply {
-                                put(JSONObject().apply { put("text", "Say OK") })
-                            })
-                        })
+                            put("parts", JSONArray().put(JSONObject().put("text", "Reply with OK")))
+                        }))
                     }
-                    put("contents", contents)
-                }
-                val body = requestJson.toString().toRequestBody(jsonMediaType)
-                val request = Request.Builder().url(url).post(body).build()
+                    val request = Request.Builder()
+                        .url(url)
+                        .post(requestJson.toString().toRequestBody(jsonMediaType))
+                        .build()
 
-                val (code, responseBody) = executeCancellable(request)
+                    val (code, responseBody) = executeCancellable(request)
+                    if (code in 200..299) {
+                        lastKeyRejected = false
+                        Log.d(TAG, "Response = $code (Validation Success on $testModel)")
+                        return@withContext Pair(
+                            true,
+                            "API Key मान्य (Valid) है और सक्रिय रूप से कनेक्ट हो गई! (Model: $testModel)"
+                        )
+                    }
 
-                if (code in 200..299) {
-                    lastKeyRejected = false
-                    Log.d(TAG, "Response = $code (Validation Success on $testModel)")
-                    return@withContext Pair(true, "API Key मान्य (Valid) है और सक्रिय रूप से कनेक्ट हो गई! (Model: $testModel)")
-                } else {
                     val errorDetails = parseErrorResponse(code, responseBody)
                     lastError = errorDetails
-                    Log.d(TAG, "HTTP $code Reason = ${errorDetails.type}")
+                    Log.w(TAG, "Validation failed for $testModel: HTTP $code (${errorDetails.type})")
 
                     when (errorDetails.type) {
-                        GeminiErrorType.MODEL_NOT_FOUND -> continue
+                        GeminiErrorType.MODEL_NOT_FOUND,
+                        GeminiErrorType.UNKNOWN_ERROR -> break
+
                         GeminiErrorType.INVALID_API_KEY -> {
                             lastKeyRejected = true
-                            return@withContext Pair(false, "अमान्य API Key ($code - INVALID_API_KEY): ${errorDetails.userFriendlyMessage}")
+                            return@withContext Pair(
+                                false,
+                                "अमान्य API Key ($code - INVALID_API_KEY): ${errorDetails.userFriendlyMessage}"
+                            )
                         }
-                        GeminiErrorType.RATE_LIMITED ->
-                            return@withContext Pair(false, "रेट लिमिट ($code - RATE_LIMITED): API कोटा समाप्त हो गया है। कृपया बाद में प्रयास करें।")
-                        GeminiErrorType.SERVER_ERROR ->
-                            return@withContext Pair(false, "सर्वर त्रुटि ($code - SERVER_ERROR): Google सर्वर अस्थायी रूप से अनुपलब्ध है।")
-                        GeminiErrorType.NETWORK_ERROR ->
+
+                        GeminiErrorType.RATE_LIMITED -> {
+                            if (attempt429 < MAX_429_RETRIES) {
+                                attempt429++
+                                val backoffMs = 1000L * attempt429 + Random.nextLong(200, 600)
+                                Log.d(TAG, "Validation rate limited; retry $attempt429 in ${backoffMs}ms")
+                                delay(backoffMs)
+                                continue
+                            }
+                            break
+                        }
+
+                        GeminiErrorType.SERVER_ERROR -> {
+                            if (attempt5xx < MAX_5XX_RETRIES) {
+                                attempt5xx++
+                                val backoffMs = 1000L * (1L shl (attempt5xx - 1)) + Random.nextLong(200, 600)
+                                Log.d(TAG, "Validation server error; retry $attempt5xx in ${backoffMs}ms")
+                                delay(backoffMs)
+                                continue
+                            }
+                            break
+                        }
+
+                        GeminiErrorType.NETWORK_ERROR -> {
                             return@withContext Pair(false, "नेटवर्क त्रुटि (NETWORK_ERROR): कनेक्शन जांचें।")
-                        GeminiErrorType.UNKNOWN_ERROR ->
-                            return@withContext Pair(false, "त्रुटि ($code - UNKNOWN_ERROR): ${errorDetails.userFriendlyMessage}")
+                        }
                     }
+                } catch (e: CancellationException) {
+                    Log.d(TAG, "Validation request cancelled.")
+                    throw e
+                } catch (e: IOException) {
+                    val safeMsg = PrivacyFilter.redactSensitive(e.localizedMessage ?: "Network error")
+                    Log.w(TAG, "Network error during validation: $safeMsg")
+                    return@withContext Pair(false, "नेटवर्क त्रुटि (NETWORK_ERROR): इंटरनेट कनेक्शन चेक करें।")
+                } catch (e: Exception) {
+                    val safeMsg = PrivacyFilter.redactSensitive(e.localizedMessage ?: "Validation error")
+                    Log.w(TAG, "Validation failed: $safeMsg")
+                    return@withContext Pair(false, "कनेक्शन त्रुटि: $safeMsg")
                 }
-            } catch (e: CancellationException) {
-                Log.d(TAG, "Validation request cancelled.")
-                throw e
-            } catch (e: IOException) {
-                Log.d(TAG, "Network error during validation")
-                return@withContext Pair(false, "नेटवर्क त्रुटि (NETWORK_ERROR): इंटरनेट कनेक्शन चेक करें।")
-            } catch (e: Exception) {
-                val safeMsg = PrivacyFilter.redactSensitive(e.localizedMessage ?: "इंटरनेट कनेक्शन चेक करें")
-                Log.d(TAG, "Validation failed: $safeMsg")
-                return@withContext Pair(false, "कनेक्शन त्रुटि: $safeMsg")
             }
         }
 
-        val err = lastError
-        if (err != null && err.type == GeminiErrorType.MODEL_NOT_FOUND) {
-            Pair(false, "अमान्य मॉडल (${err.httpCode ?: 404} - MODEL_NOT_FOUND): मॉडल '$lastModelTried' उपलब्ध नहीं है।")
-        } else {
-            Pair(false, "कनेक्शन त्रुटि: ${err?.userFriendlyMessage ?: "Validation असफल"}")
+        val error = lastError
+        when (error?.type) {
+            GeminiErrorType.MODEL_NOT_FOUND ->
+                Pair(false, "Configured Gemini models उपलब्ध नहीं मिले। आखिरी मॉडल: $lastModelTried.")
+            GeminiErrorType.RATE_LIMITED ->
+                Pair(false, "Gemini rate limit/quota अभी उपलब्ध नहीं है (429)। API Key को invalid नहीं माना गया; बाद में retry करें।")
+            GeminiErrorType.SERVER_ERROR ->
+                Pair(false, "Google server अस्थायी रूप से अनुपलब्ध है (5xx)। API Key को invalid नहीं माना गया; बाद में retry करें।")
+            GeminiErrorType.NETWORK_ERROR ->
+                Pair(false, "नेटवर्क त्रुटि (NETWORK_ERROR): कनेक्शन जांचें।")
+            GeminiErrorType.INVALID_API_KEY ->
+                Pair(false, "अमान्य API Key: ${error.userFriendlyMessage}")
+            else ->
+                Pair(false, "Gemini validation पूरी नहीं हुई: ${error?.userFriendlyMessage ?: "कोई उपयोगी response नहीं मिला"}")
         }
     }
 
