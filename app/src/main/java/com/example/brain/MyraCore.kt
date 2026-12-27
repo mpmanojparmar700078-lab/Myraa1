@@ -765,44 +765,83 @@ class MyraCore(
             }
 
             IntentType.GO_BACK -> {
-                screenControlEngine.executeStep(ActionStep(stepId = 1, actionType = "BACK"))
-                ActionResult(success = true, isVerified = true, message = "पीछे जाया गया।")
+                val result = screenControlEngine.executeStep(ActionStep(stepId = 1, actionType = "BACK"))
+                ActionResult(
+                    success = result.success,
+                    isVerified = result.success,
+                    message = if (result.success) "पीछे जाया गया।" else "पीछे जाने में विफल।",
+                    error = result.error
+                )
             }
 
             IntentType.GO_HOME -> {
-                screenControlEngine.executeStep(ActionStep(stepId = 1, actionType = "HOME"))
-                ActionResult(success = true, isVerified = true, message = "होम स्क्रीन पर जाया गया।")
+                val result = screenControlEngine.executeStep(ActionStep(stepId = 1, actionType = "HOME"))
+                ActionResult(
+                    success = result.success,
+                    isVerified = result.success,
+                    message = if (result.success) "होम स्क्रीन पर जाया गया।" else "होम स्क्रीन पर जाने में विफल।",
+                    error = result.error
+                )
             }
 
             IntentType.SCROLL_DOWN -> {
-                screenControlEngine.executeStep(ActionStep(stepId = 1, actionType = "SCROLL_DOWN"))
-                ActionResult(success = true, isVerified = true, message = "नीचे स्क्रॉल किया गया।")
+                val result = screenControlEngine.executeStep(ActionStep(stepId = 1, actionType = "SCROLL_DOWN"))
+                ActionResult(
+                    success = result.success,
+                    isVerified = result.success,
+                    message = if (result.success) "नीचे स्क्रॉल किया गया।" else "नीचे स्क्रॉल नहीं हो सका।",
+                    error = result.error
+                )
             }
 
             IntentType.SCROLL_UP -> {
-                screenControlEngine.executeStep(ActionStep(stepId = 1, actionType = "SCROLL_UP"))
-                ActionResult(success = true, isVerified = true, message = "ऊपर स्क्रॉल किया गया।")
+                val result = screenControlEngine.executeStep(ActionStep(stepId = 1, actionType = "SCROLL_UP"))
+                ActionResult(
+                    success = result.success,
+                    isVerified = result.success,
+                    message = if (result.success) "ऊपर स्क्रॉल किया गया।" else "ऊपर स्क्रॉल नहीं हो सका।",
+                    error = result.error
+                )
             }
 
             IntentType.PLAY -> {
-                screenControlEngine.executeStep(ActionStep(stepId = 1, actionType = "CLICK", target = "play"))
-                ActionResult(success = true, isVerified = true, message = "प्ले किया जा रहा है।")
+                val result = screenControlEngine.executeStep(ActionStep(stepId = 1, actionType = "CLICK", target = "play"))
+                ActionResult(
+                    success = result.success,
+                    isVerified = result.success,
+                    message = if (result.success) "प्ले किया जा रहा है।" else "प्ले बटन नहीं मिला या क्लिक नहीं हुआ।",
+                    error = result.error
+                )
             }
 
             IntentType.PAUSE -> {
-                screenControlEngine.executeStep(ActionStep(stepId = 1, actionType = "CLICK", target = "pause"))
-                ActionResult(success = true, isVerified = true, message = "पॉज़ किया गया।")
+                val result = screenControlEngine.executeStep(ActionStep(stepId = 1, actionType = "CLICK", target = "pause"))
+                ActionResult(
+                    success = result.success,
+                    isVerified = result.success,
+                    message = if (result.success) "पॉज़ किया गया।" else "पॉज़ बटन नहीं मिला या क्लिक नहीं हुआ।",
+                    error = result.error
+                )
             }
 
             IntentType.READ_SCREEN -> {
                 val snapshot = screenControlEngine.getCurrentSnapshot()
-                val visibleTexts = snapshot.visibleNodes.mapNotNull { it.text ?: it.contentDescription }.distinct().take(10)
-                val summary = if (visibleTexts.isNotEmpty()) {
+                val visibleTexts = snapshot.visibleNodes
+                    .mapNotNull { it.text?.takeIf(String::isNotBlank) ?: it.contentDescription?.takeIf(String::isNotBlank) }
+                    .distinct()
+                    .take(10)
+                val readSuccess = visibleTexts.isNotEmpty()
+                val summary = if (readSuccess) {
                     "स्क्रीन पर दिखाई दे रहा है: " + visibleTexts.joinToString(", ")
                 } else {
-                    "स्क्रीन पर कोई टेक्स्ट नहीं मिला (एक्सेसिबिलिटी परमिशन चेक करें)।"
+                    "स्क्रीन का पढ़ने योग्य टेक्स्ट नहीं मिला। Accessibility permission और active screen चेक करें।"
                 }
-                ActionResult(success = true, isVerified = true, message = summary)
+                ActionResult(
+                    success = readSuccess,
+                    isVerified = readSuccess,
+                    message = summary,
+                    error = if (readSuccess) null else "No readable visible text or accessibility service is inactive."
+                )
             }
 
             IntentType.EXECUTE_SKILL -> {
@@ -1061,11 +1100,15 @@ class MyraCore(
         // Step 3: Read Screen
         steps.add(com.example.models.ExecutionStep(stepId = 3, action = "READ_SCREEN"))
         val snapshot = screenControlEngine.getCurrentSnapshot()
-        val readSuccess = snapshot.visibleNodes.isNotEmpty() || true
+        val visibleTexts = snapshot.visibleNodes
+            .mapNotNull { it.text?.takeIf(String::isNotBlank) ?: it.contentDescription?.takeIf(String::isNotBlank) }
+            .distinct()
+        val readSuccess = visibleTexts.isNotEmpty()
         steps[2] = steps[2].copy(
-            status = RequestState.ACTION_SUCCEEDED,
+            status = if (readSuccess) RequestState.ACTION_SUCCEEDED else RequestState.STEP_FAILED,
             completedAt = System.currentTimeMillis(),
-            verification = readSuccess
+            verification = readSuccess,
+            error = if (readSuccess) null else "No readable visible text or accessibility service is inactive."
         )
 
         // Step 4: Scroll Down
@@ -1098,6 +1141,12 @@ class MyraCore(
             verification = backRes.success
         )
 
+        val successfulStepCount = steps.count { it.verification }
+        val challengeState = when {
+            successfulStepCount == steps.size -> RequestState.SUCCESS
+            successfulStepCount == 0 -> RequestState.FAILED
+            else -> RequestState.PARTIAL_SUCCESS
+        }
         val challengeReply = resultReporter.formatChallengeResult(steps)
 
         val recordedTask = RecordedTask(
@@ -1108,7 +1157,7 @@ class MyraCore(
             query = "https://www.google.com",
             plannedActions = steps.map { it.action },
             completedActions = steps.filter { it.verification }.map { it.action }.toMutableList(),
-            state = RequestState.SUCCESS
+            state = challengeState
         )
 
         recentRequestContext.recordNewRequest(
@@ -1123,12 +1172,16 @@ class MyraCore(
         )
         recentRequestContext.updateRequestState(
             requestId = requestId,
-            state = RequestState.SUCCESS,
+            state = challengeState,
             result = RequestResult(
                 requestId = requestId,
-                state = RequestState.SUCCESS,
+                state = challengeState,
                 summary = challengeReply,
-                isVerified = true,
+                plannedActions = steps.map { it.action },
+                completedActions = steps.filter { it.verification }.map { it.action },
+                failedActions = steps.filterNot { it.verification }.map { it.action },
+                isVerified = challengeState == RequestState.SUCCESS,
+                failureReason = if (challengeState == RequestState.SUCCESS) null else "One or more challenge steps could not be verified.",
                 steps = steps
             )
         )
@@ -1137,15 +1190,17 @@ class MyraCore(
             replyText = challengeReply,
             intent = intent,
             actionResult = ActionResult(
-                success = true,
-                isVerified = true,
+                success = challengeState == RequestState.SUCCESS,
+                isVerified = challengeState == RequestState.SUCCESS,
+                partial = challengeState == RequestState.PARTIAL_SUCCESS,
                 message = challengeReply,
+                error = if (challengeState == RequestState.SUCCESS) null else "One or more challenge steps could not be verified.",
                 executionSteps = steps
             ),
             decisionSource = DecisionSource.LOCAL_PARSER,
             confidence = 1.0f,
-            overallStatus = RequestState.SUCCESS,
-            verificationStatus = true,
+            overallStatus = challengeState,
+            verificationStatus = challengeState == RequestState.SUCCESS,
             steps = steps
         )
     }
