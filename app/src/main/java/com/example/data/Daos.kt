@@ -12,8 +12,17 @@ interface MessageDao {
     @Query("SELECT * FROM messages ORDER BY timestamp ASC")
     fun getAllMessages(): Flow<List<MessageEntity>>
 
-    @Query("SELECT * FROM messages ORDER BY timestamp DESC LIMIT :limit")
+    @Query("SELECT * FROM messages ORDER BY timestamp DESC, id DESC LIMIT :limit")
     suspend fun getRecentMessages(limit: Int = 10): List<MessageEntity>
+
+    @Query("SELECT * FROM messages ORDER BY timestamp DESC, id DESC LIMIT :limit OFFSET :offset")
+    suspend fun getMessagesPage(limit: Int, offset: Int): List<MessageEntity>
+
+    @Query("SELECT * FROM messages WHERE text LIKE '%' || :query || '%' OR normalizedText LIKE '%' || :query || '%' OR topicLabel LIKE '%' || :query || '%' ORDER BY timestamp DESC, id DESC LIMIT :limit OFFSET :offset")
+    suspend fun searchMessages(query: String, limit: Int, offset: Int): List<MessageEntity>
+
+    @Query("SELECT COUNT(*) FROM messages")
+    suspend fun getMessageCount(): Int
 
     @Query("SELECT * FROM messages WHERE topicId = :topicId ORDER BY timestamp ASC")
     suspend fun getMessagesByTopic(topicId: String): List<MessageEntity>
