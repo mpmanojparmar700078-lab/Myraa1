@@ -13,7 +13,7 @@ object GeminiConfig {
     /**
      * Fallback models in case of transient model unavailability.
      */
-    val FALLBACK_MODELS = listOf(DEFAULT_MODEL, "gemini-3.5-flash", "gemini-2.5-flash")
+    val FALLBACK_MODELS = listOf(DEFAULT_MODEL, "gemini-3.8-flash", "gemini-3.5-flash-lite")
 
     /**
      * Base endpoint for Google Generative Language API.

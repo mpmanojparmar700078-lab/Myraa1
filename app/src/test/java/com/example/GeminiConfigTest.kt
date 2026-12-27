@@ -13,6 +13,10 @@ class GeminiConfigTest {
     fun testGeminiConfig_ModelConfig() {
         assertEquals("gemini-3.6-flash", GeminiConfig.DEFAULT_MODEL)
         assertTrue(GeminiConfig.FALLBACK_MODELS.contains("gemini-3.6-flash"))
+        assertTrue(GeminiConfig.FALLBACK_MODELS.contains("gemini-3.8-flash"))
+        assertTrue(GeminiConfig.FALLBACK_MODELS.contains("gemini-3.5-flash-lite"))
+        assertFalse(GeminiConfig.FALLBACK_MODELS.contains("gemini-3.5-flash"))
+        assertFalse(GeminiConfig.FALLBACK_MODELS.contains("gemini-2.5-flash"))
         assertFalse(GeminiConfig.FALLBACK_MODELS.contains("gemini-2.0-flash"))
         assertFalse(GeminiConfig.FALLBACK_MODELS.contains("gemini-1.5-flash"))
 
