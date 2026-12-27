@@ -23,7 +23,7 @@ android {
         versionCode = 3
         versionName = "1.2.0"
 
-        buildConfigField("String", "GEMINI_API_KEY", "\"\\\"\\\"")
+        buildConfigField("String", "GEMINI_API_KEY", "\"\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
