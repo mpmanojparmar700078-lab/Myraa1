@@ -74,6 +74,12 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     val messages: StateFlow<List<MessageEntity>> = memoryRepository.messages
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    private val _chatHistoryResults = MutableStateFlow<List<MessageEntity>>(emptyList())
+    val chatHistoryResults: StateFlow<List<MessageEntity>> = _chatHistoryResults.asStateFlow()
+
+    private val _chatHistoryCount = MutableStateFlow(0)
+    val chatHistoryCount: StateFlow<Int> = _chatHistoryCount.asStateFlow()
+
     val learnedSkills: StateFlow<List<LearnedSkillEntity>> = memoryRepository.learnedSkills
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -235,6 +241,41 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         } catch (e: Exception) {
             myraCore.logDiagnostic("TOPIC_SYNC", "Topic persistence failed: ${e.localizedMessage}")
         }
+    }
+
+    /**
+     * Loads one page of the full local chat archive (newest first).
+     * The live conversation remains separately bounded for efficient reasoning.
+     */
+    fun loadChatHistoryPage(offset: Int = 0, limit: Int = 50) {
+        viewModelScope.launch {
+            val page = withContext(Dispatchers.IO) {
+                memoryRepository.getChatHistoryPage(limit, offset)
+            }
+            _chatHistoryResults.value = page
+            _chatHistoryCount.value = withContext(Dispatchers.IO) {
+                memoryRepository.getChatHistoryCount()
+            }
+        }
+    }
+
+    /**
+     * Searches the on-device archive only. Blank queries clear search results.
+     */
+    fun searchChatHistory(query: String, limit: Int = 50) {
+        viewModelScope.launch {
+            val results = withContext(Dispatchers.IO) {
+                memoryRepository.searchChatHistory(query, limit)
+            }
+            _chatHistoryResults.value = results
+            _chatHistoryCount.value = withContext(Dispatchers.IO) {
+                memoryRepository.getChatHistoryCount()
+            }
+        }
+    }
+
+    fun clearChatHistorySearch() {
+        _chatHistoryResults.value = emptyList()
     }
 
     fun onInputTextChanged(text: String) {

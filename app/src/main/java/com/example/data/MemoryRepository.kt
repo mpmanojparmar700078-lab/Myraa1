@@ -125,6 +125,27 @@ class MemoryRepository(
         return messageDao.getRecentMessages(limit)
     }
 
+    /**
+     * Returns a page from the complete on-device chat archive.
+     * Results are newest-first; offset is zero-based.
+     */
+    suspend fun getChatHistoryPage(limit: Int = 50, offset: Int = 0): List<MessageEntity> {
+        return messageDao.getMessagesPage(limit.coerceIn(1, 200), offset.coerceAtLeast(0))
+    }
+
+    /**
+     * Searches saved user and assistant messages without sending chat data off-device.
+     */
+    suspend fun searchChatHistory(query: String, limit: Int = 50, offset: Int = 0): List<MessageEntity> {
+        val term = query.trim()
+        if (term.isBlank()) return emptyList()
+        return messageDao.searchMessages(term, limit.coerceIn(1, 200), offset.coerceAtLeast(0))
+    }
+
+    suspend fun getChatHistoryCount(): Int {
+        return messageDao.getMessageCount()
+    }
+
     suspend fun getRecentUserMessages(limit: Int = 10): List<MessageEntity> {
         return messageDao.getRecentUserMessages(limit)
     }

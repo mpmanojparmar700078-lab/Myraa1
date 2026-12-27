@@ -102,18 +102,6 @@ Myra allows the user to enter and validate their Gemini API key from the app's *
 - Never commit API keys, signing credentials, local configuration files, or private keystores to GitHub or AI Studio.
 - If a key was accidentally committed, revoke it and replace it; deleting it from the latest file alone does not remove it from Git history.
 
-## Import this complete repository into Google AI Studio
-
-1. Open [Google AI Studio](https://aistudio.google.com/) and enter **Build** mode.
-2. In the prompt area's **Add files (+)** menu, choose **Import from GitHub**.
-3. Select `mpmanojparmar700078-lab/Myraa1` and import the repository.
-4. Keep the repository root as the project root. The root Gradle files, `gradlew`, `gradle/`, `app/`, and `metadata.json` are all part of the project.
-5. Ask the AI Studio agent to inspect the existing Kotlin Android project before editing. Tell it to preserve the Gradle structure, package paths, app ID, existing tests, and signing setup.
-6. After changes, review the file diff and sync/push the intended changes to GitHub. Pull external GitHub changes into AI Studio before continuing if the repository has moved ahead.
-
-**Important:** Importing this repository makes its tracked source files available to AI Studio; it does not mean an APK has been built or installed. AI Studio may need to process the existing project and its dependencies. Verify the Gradle build and tests after any generated edits. Avoid creating a separate replacement project or copying only selected Kotlin files.
-
-Official guide: [Build apps in Google AI Studio](https://ai.google.dev/gemini-api/docs/aistudio-build-mode).
 
 ## Continuous integration
 

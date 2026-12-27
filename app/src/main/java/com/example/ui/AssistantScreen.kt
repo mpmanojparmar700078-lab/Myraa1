@@ -460,12 +460,7 @@ fun AssistantScreen(
 
                 Box(modifier = Modifier.weight(1f)) {
                     if (messages.isEmpty()) {
-                        EmptyStateView(
-                            onSampleClick = {
-                                viewModel.onInputTextChanged(it)
-                                viewModel.sendMessage()
-                            }
-                        )
+                        EmptyStateView()
                     } else {
                         LazyColumn(
                             state = listState,
@@ -683,7 +678,7 @@ fun MessageItem(
 }
 
 @Composable
-fun EmptyStateView(onSampleClick: (String) -> Unit) {
+fun EmptyStateView() {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
@@ -718,32 +713,6 @@ fun EmptyStateView(onSampleClick: (String) -> Unit) {
             modifier = Modifier.padding(horizontal = 16.dp)
         )
 
-        Spacer(modifier = Modifier.height(24.dp))
 
-        Text(
-            text = "Try asking (बोलें या लिखें):",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.primary
-        )
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        listOf(
-            "\"YouTube खोलो\"",
-            "\"YouTube par gaane chalao\"",
-            "\"Chrome खोलो\"",
-            "\"Camera खोलो\"",
-            "\"Home screen jao\""
-        ).forEach { sample ->
-            Text(
-                text = sample,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.secondary,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable { onSampleClick(sample.replace("\"", "")) }
-                    .padding(vertical = 4.dp, horizontal = 8.dp)
-            )
-        }
     }
 }
