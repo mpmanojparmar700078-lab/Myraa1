@@ -54,6 +54,10 @@ abstract class MyraDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE messages ADD COLUMN relatedRequestId INTEGER DEFAULT NULL")
                 db.execSQL("ALTER TABLE messages ADD COLUMN responseSource TEXT DEFAULT NULL")
 
+                // Backfill accurate role and stable unique messageId for pre-existing rows
+                db.execSQL("UPDATE messages SET role = CASE WHEN isUser = 1 THEN 'USER' ELSE 'ASSISTANT' END")
+                db.execSQL("UPDATE messages SET messageId = 'legacy_' || id WHERE messageId = ''")
+
                 // Create topics table
                 db.execSQL("""
                     CREATE TABLE IF NOT EXISTS topics (
@@ -78,7 +82,7 @@ abstract class MyraDatabase : RoomDatabase() {
                     "myra_assistant_db"
                 )
                     .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
-                    .fallbackToDestructiveMigration()
+                    .fallbackToDestructiveMigration(dropAllTables = false)
                     .build()
                 INSTANCE = instance
                 instance

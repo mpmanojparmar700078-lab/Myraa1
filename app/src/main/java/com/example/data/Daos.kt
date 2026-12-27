@@ -27,6 +27,16 @@ interface MessageDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertMessage(message: MessageEntity): Long
 
+    @Query("UPDATE messages SET actionType = :actionType, normalizedText = :normalizedText, topicId = :topicId, topicLabel = :topicLabel, relatedRequestId = :relatedRequestId WHERE id = :id")
+    suspend fun updateMessageMetadata(
+        id: Long,
+        actionType: String?,
+        normalizedText: String?,
+        topicId: String?,
+        topicLabel: String?,
+        relatedRequestId: Long?
+    )
+
     @Query("DELETE FROM messages WHERE id = :messageId")
     suspend fun deleteMessage(messageId: Long)
 

@@ -20,11 +20,15 @@ class MyraAssistantForegroundService : Service() {
         const val NOTIFICATION_ID = 1001
 
         fun start(context: Context) {
-            val intent = Intent(context, MyraAssistantForegroundService::class.java)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
+            try {
+                val intent = Intent(context, MyraAssistantForegroundService::class.java)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+            } catch (e: Exception) {
+                android.util.Log.w("MyraForegroundService", "Unable to start foreground service: ${e.localizedMessage}")
             }
         }
 
@@ -40,9 +44,20 @@ class MyraAssistantForegroundService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val notification = buildNotification()
-        startForeground(NOTIFICATION_ID, notification)
-        return START_STICKY
+        return try {
+            val notification = buildNotification()
+            startForeground(NOTIFICATION_ID, notification)
+            START_STICKY
+        } catch (e: Exception) {
+            android.util.Log.w("MyraForegroundService", "startForeground failed: ${e.localizedMessage}")
+            stopSelf(startId)
+            START_NOT_STICKY
+        }
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        android.util.Log.w("MyraForegroundService", "Foreground service timeout reached for type=$fgsType; stopping cleanly.")
+        stopSelf(startId)
     }
 
     override fun onBind(intent: Intent?): IBinder? = null

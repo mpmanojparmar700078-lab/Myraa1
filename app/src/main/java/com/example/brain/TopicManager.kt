@@ -217,6 +217,34 @@ class TopicManager {
     }
 
     @Synchronized
+    fun restoreTopics(persistedTopics: List<TopicRecord>) {
+        if (persistedTopics.isEmpty()) return
+        topics.clear()
+        topicHistory.clear()
+
+        val ordered = persistedTopics.sortedBy { it.lastActiveAt }
+        for (record in ordered) {
+            topics[record.topicId] = record
+            topicHistory.remove(record.topicId)
+            topicHistory.addLast(record.topicId)
+        }
+
+        if (!topics.containsKey(TOPIC_GENERAL)) {
+            val defaultTopic = TopicRecord(
+                topicId = TOPIC_GENERAL,
+                topicLabel = "सामान्य बातचीत (General Conversation)",
+                topicStatus = TopicStatus.PAUSED
+            )
+            topics[TOPIC_GENERAL] = defaultTopic
+            topicHistory.addFirst(TOPIC_GENERAL)
+        }
+
+        val active = ordered.lastOrNull { it.topicStatus == TopicStatus.ACTIVE }
+            ?: ordered.last()
+        activeTopicId = active.topicId
+    }
+
+    @Synchronized
     fun clear() {
         topics.clear()
         topicHistory.clear()

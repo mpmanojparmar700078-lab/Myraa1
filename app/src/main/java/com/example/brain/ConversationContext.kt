@@ -102,6 +102,42 @@ class ConversationContext(
         }
     }
 
+    fun updateLastUserMessageMetadata(
+        message: String,
+        intent: IntentType,
+        topicId: String? = null
+    ) {
+        val last = conversationHistory.lastOrNull { it.role == MessageRole.USER && it.rawText == message }
+            ?: return
+        if (intent != IntentType.UNKNOWN) {
+            last.intent = intent
+        }
+        val resolvedTopic = topicId ?: topicManager.getActiveTopicId()
+        if (last.topicId != resolvedTopic) {
+            last.topicId = resolvedTopic
+            topicManager.associateMessage(resolvedTopic, last.messageId)
+        }
+    }
+
+    fun hydrateFromPersistedHistory(
+        messages: List<ConversationMessage>,
+        topics: List<com.example.models.TopicRecord> = emptyList()
+    ) {
+        if (topics.isNotEmpty()) {
+            topicManager.restoreTopics(topics)
+        }
+        if (messages.isEmpty()) return
+
+        conversationHistory.clear()
+        val ordered = messages.sortedBy { it.timestamp }.takeLast(50)
+        for (msg in ordered) {
+            conversationHistory.addLast(msg)
+            msg.topicId?.let { topicManager.associateMessage(it, msg.messageId) }
+        }
+        lastUserMessage = ordered.lastOrNull { it.role == MessageRole.USER }?.rawText
+        lastAssistantMessage = ordered.lastOrNull { it.role == MessageRole.ASSISTANT }?.rawText
+    }
+
     fun recordAssistantResponse(
         text: String,
         confirmation: PendingConfirmation? = null,
@@ -395,10 +431,10 @@ class ConversationContext(
             sb.append("- Command: \"${PrivacyFilter.redactSensitive(lastReq.rawUserCommand)}\"\n")
             sb.append("- State: ${lastReq.currentState}\n")
             if (!lastReq.finalResult?.summary.isNullOrBlank()) {
-                sb.append("- Execution Summary: \"${lastReq.finalResult?.summary}\"\n")
+                sb.append("- Execution Summary: \"${PrivacyFilter.redactSensitive(lastReq.finalResult?.summary.orEmpty())}\"\n")
             }
             if (!lastReq.finalResult?.failureReason.isNullOrBlank()) {
-                sb.append("- Failure Reason: \"${lastReq.finalResult?.failureReason}\"\n")
+                sb.append("- Failure Reason: \"${PrivacyFilter.redactSensitive(lastReq.finalResult?.failureReason.orEmpty())}\"\n")
             }
         }
 

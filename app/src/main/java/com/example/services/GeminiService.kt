@@ -2,22 +2,36 @@ package com.example.services
 
 import android.util.Log
 import com.example.BuildConfig
+import com.example.brain.PrivacyFilter
 import com.example.models.ApiKeyStatus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlin.random.Random
+
+data class GeminiGenerationResult(
+    val text: String,
+    val isSuccess: Boolean,
+    val errorType: GeminiErrorType? = null,
+    val modelUsed: String? = null
+)
 
 class GeminiService(private val getCustomApiKey: () -> String) {
 
@@ -29,42 +43,68 @@ class GeminiService(private val getCustomApiKey: () -> String) {
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
+        .writeTimeout(15, TimeUnit.SECONDS)
         .build()
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+
+    @Volatile
+    private var lastKeyRejected: Boolean = false
+
+    fun resetKeyValidationState() {
+        lastKeyRejected = false
+    }
 
     fun getApiKeyStatus(): ApiKeyStatus {
         return try {
             val customKey = getCustomApiKey().trim()
             val buildKey = try { BuildConfig.GEMINI_API_KEY.trim() } catch (e: Throwable) { "" }
+            val hasKey = (customKey.isNotBlank() && customKey != "null") ||
+                (buildKey.isNotBlank() && buildKey != "null")
             when {
-                customKey.isNotBlank() && customKey != "null" -> ApiKeyStatus.CONFIGURED
-                buildKey.isNotBlank() && buildKey != "null" -> ApiKeyStatus.CONFIGURED
-                else -> ApiKeyStatus.NOT_CONFIGURED
+                !hasKey -> ApiKeyStatus.NOT_CONFIGURED
+                lastKeyRejected -> ApiKeyStatus.INVALID
+                else -> ApiKeyStatus.CONFIGURED
             }
         } catch (e: Exception) {
             ApiKeyStatus.UNKNOWN
         }
     }
 
-    fun isConfigured(): Boolean = getApiKeyStatus() == ApiKeyStatus.CONFIGURED
+    fun isConfigured(): Boolean {
+        val status = getApiKeyStatus()
+        return status == ApiKeyStatus.CONFIGURED || status == ApiKeyStatus.INVALID
+    }
 
-    suspend fun generateResponse(prompt: String, conversationContext: String = ""): String = withContext(Dispatchers.IO) {
-        val apiKey = getCustomApiKey().trim().ifBlank { BuildConfig.GEMINI_API_KEY.trim() }
+    suspend fun generateResponse(prompt: String, conversationContext: String = ""): String {
+        return generateResponseDetailed(prompt, conversationContext).text
+    }
 
-        if (apiKey.isBlank()) {
-            return@withContext "Gemini API key कॉन्फ़िगर नहीं है। कृपया सामान्य बातचीत और AI उत्तर के लिए सेटिंग्स में जाकर अपनी Gemini API Key दर्ज करें।"
+    suspend fun generateResponseDetailed(
+        prompt: String,
+        conversationContext: String = ""
+    ): GeminiGenerationResult = withContext(Dispatchers.IO) {
+        val apiKey = getCustomApiKey().trim().ifBlank {
+            try { BuildConfig.GEMINI_API_KEY.trim() } catch (e: Throwable) { "" }
         }
 
+        if (apiKey.isBlank() || apiKey == "null") {
+            return@withContext GeminiGenerationResult(
+                text = "Gemini API key कॉन्फ़िगर नहीं है। कृपया सामान्य बातचीत और AI उत्तर के लिए सेटिंग्स में जाकर अपनी Gemini API Key दर्ज करें।",
+                isSuccess = false,
+                errorType = GeminiErrorType.INVALID_API_KEY
+            )
+        }
+
+        val safeContext = PrivacyFilter.redactSensitive(conversationContext)
         val modelsToTry = GeminiConfig.FALLBACK_MODELS
         var lastErrorDetails: GeminiErrorDetails? = null
 
         for (model in modelsToTry) {
             currentCoroutineContext().ensureActive()
 
-            Log.d(TAG, "Model = $model")
-            Log.d(TAG, "Request started")
+            Log.d(TAG, "Model = $model | Request started")
 
             var attempt429 = 0
             var attempt5xx = 0
@@ -74,16 +114,15 @@ class GeminiService(private val getCustomApiKey: () -> String) {
 
                 try {
                     val url = GeminiConfig.getGenerateContentUrl(model, apiKey)
-
-                    val systemInstruction = "You are Myra, a helpful, friendly, and fast AI Assistant for Android. You speak Hindi, Hinglish, and English naturally based on user input. Keep responses concise, direct, helpful, and formatted for mobile screens."
+                    val systemInstruction = "You are Myra, a helpful, friendly, and fast AI Assistant for Android. You speak Hindi, Hinglish, and English naturally based on user input. Keep responses concise, direct, helpful, and formatted for mobile screens. Never fabricate device actions you did not execute."
 
                     val requestJson = JSONObject().apply {
                         val contents = JSONArray().apply {
                             put(JSONObject().apply {
                                 put("role", "user")
                                 put("parts", JSONArray().apply {
-                                    val combinedPrompt = if (conversationContext.isNotBlank()) {
-                                        "Context: $conversationContext\nUser request: $prompt"
+                                    val combinedPrompt = if (safeContext.isNotBlank()) {
+                                        "Context:\n$safeContext\n\nUser request: $prompt"
                                     } else {
                                         prompt
                                     }
@@ -92,7 +131,6 @@ class GeminiService(private val getCustomApiKey: () -> String) {
                             })
                         }
                         put("contents", contents)
-
                         put("systemInstruction", JSONObject().apply {
                             put("parts", JSONArray().apply {
                                 put(JSONObject().apply { put("text", systemInstruction) })
@@ -106,38 +144,43 @@ class GeminiService(private val getCustomApiKey: () -> String) {
                         .post(body)
                         .build()
 
-                    val response = client.newCall(request).execute()
-                    val code = response.code
-                    val responseBody = response.body?.string() ?: ""
+                    val (code, responseBody) = executeCancellable(request)
 
-                    if (response.isSuccessful) {
-                        Log.d(TAG, "Response = $code")
-                        val responseJson = JSONObject(responseBody)
-                        val candidates = responseJson.optJSONArray("candidates")
-                        if (candidates != null && candidates.length() > 0) {
-                            val firstCandidate = candidates.getJSONObject(0)
-                            val content = firstCandidate.optJSONObject("content")
-                            val parts = content?.optJSONArray("parts")
-                            if (parts != null && parts.length() > 0) {
-                                val text = parts.getJSONObject(0).optString("text", "").trim()
-                                if (text.isNotEmpty()) return@withContext text
-                            }
+                    if (code in 200..299) {
+                        lastKeyRejected = false
+                        Log.d(TAG, "Model = $model | HTTP $code")
+                        val extracted = extractTextFromResponse(responseBody)
+                        if (extracted.isNotEmpty()) {
+                            return@withContext GeminiGenerationResult(
+                                text = extracted,
+                                isSuccess = true,
+                                modelUsed = model
+                            )
                         }
-                        // If empty candidates, break and try next or fallback
+                        lastErrorDetails = GeminiErrorDetails(
+                            type = GeminiErrorType.UNKNOWN_ERROR,
+                            httpCode = code,
+                            rawMessage = "Empty candidates returned",
+                            userFriendlyMessage = "मॉडल से खाली उत्तर प्राप्त हुआ।"
+                        )
                         break
                     } else {
                         val errorDetails = parseErrorResponse(code, responseBody)
                         lastErrorDetails = errorDetails
-                        Log.d(TAG, "HTTP $code Reason = ${errorDetails.type}")
+                        Log.d(TAG, "Model = $model | HTTP $code | Reason = ${errorDetails.type}")
 
                         when (errorDetails.type) {
                             GeminiErrorType.MODEL_NOT_FOUND -> {
-                                // 404: Do not endlessly retry this model, break to try next fallback model
                                 break
                             }
                             GeminiErrorType.INVALID_API_KEY -> {
-                                // 400/401/403: Bad credentials, do not retry
-                                return@withContext "Gemini API त्रुटि ($code - INVALID_API_KEY): ${errorDetails.userFriendlyMessage}\n\nकृपया Google AI Studio (aistudio.google.com) से अपनी सही Gemini API Key चेक करें।"
+                                lastKeyRejected = true
+                                return@withContext GeminiGenerationResult(
+                                    text = "Gemini API त्रुटि ($code - INVALID_API_KEY): ${errorDetails.userFriendlyMessage}\n\nकृपया Google AI Studio (aistudio.google.com) से अपनी सही Gemini API Key चेक करें।",
+                                    isSuccess = false,
+                                    errorType = GeminiErrorType.INVALID_API_KEY,
+                                    modelUsed = model
+                                )
                             }
                             GeminiErrorType.RATE_LIMITED -> {
                                 if (attempt429 < MAX_429_RETRIES) {
@@ -174,29 +217,38 @@ class GeminiService(private val getCustomApiKey: () -> String) {
                     lastErrorDetails = GeminiErrorDetails(
                         type = GeminiErrorType.NETWORK_ERROR,
                         httpCode = null,
-                        rawMessage = e.localizedMessage ?: "Network error",
+                        rawMessage = PrivacyFilter.redactSensitive(e.localizedMessage ?: "Network error"),
                         userFriendlyMessage = "इंटरनेट कनेक्शन जांचें।"
                     )
-                    Log.d(TAG, "Network error: ${e.localizedMessage}")
+                    Log.d(TAG, "Network error: ${lastErrorDetails.rawMessage}")
                     break
                 } catch (e: Exception) {
+                    val safeMsg = PrivacyFilter.redactSensitive(e.localizedMessage ?: "Unknown error")
                     lastErrorDetails = GeminiErrorDetails(
                         type = GeminiErrorType.UNKNOWN_ERROR,
                         httpCode = null,
-                        rawMessage = e.localizedMessage ?: "Unknown error",
-                        userFriendlyMessage = e.localizedMessage ?: "त्रुटि"
+                        rawMessage = safeMsg,
+                        userFriendlyMessage = safeMsg
                     )
-                    Log.d(TAG, "Unexpected error: ${e.localizedMessage}")
+                    Log.d(TAG, "Unexpected error: $safeMsg")
                     break
                 }
             }
         }
 
         if (lastErrorDetails != null) {
-            return@withContext "Gemini कनेक्ट करने में समस्या (${lastErrorDetails.type}): ${lastErrorDetails.userFriendlyMessage}"
+            return@withContext GeminiGenerationResult(
+                text = "Gemini कनेक्ट करने में समस्या (${lastErrorDetails.type}): ${lastErrorDetails.userFriendlyMessage}",
+                isSuccess = false,
+                errorType = lastErrorDetails.type
+            )
         }
 
-        return@withContext "माफ़ कीजिए, AI मॉडल से कोई उत्तर प्राप्त नहीं हुआ। कृपया पुनः प्रयास करें।"
+        return@withContext GeminiGenerationResult(
+            text = "माफ़ कीजिए, AI मॉडल से कोई उत्तर प्राप्त नहीं हुआ। कृपया पुनः प्रयास करें।",
+            isSuccess = false,
+            errorType = GeminiErrorType.UNKNOWN_ERROR
+        )
     }
 
     suspend fun validateApiKey(testKey: String): Pair<Boolean, String> = withContext(Dispatchers.IO) {
@@ -205,67 +257,140 @@ class GeminiService(private val getCustomApiKey: () -> String) {
             return@withContext Pair(false, "API Key खाली है। कृपया Google AI Studio से अपनी key डालें।")
         }
 
-        val testModel = GeminiConfig.DEFAULT_MODEL
-        Log.d(TAG, "Model = $testModel")
-        Log.d(TAG, "Request started (Validation)")
+        var lastError: GeminiErrorDetails? = null
+        var lastModelTried = GeminiConfig.DEFAULT_MODEL
 
-        try {
-            val url = GeminiConfig.getGenerateContentUrl(testModel, trimmed)
-            val requestJson = JSONObject().apply {
-                val contents = JSONArray().apply {
-                    put(JSONObject().apply {
-                        put("role", "user")
-                        put("parts", JSONArray().apply {
-                            put(JSONObject().apply { put("text", "Say OK") })
+        for (testModel in GeminiConfig.FALLBACK_MODELS) {
+            currentCoroutineContext().ensureActive()
+            lastModelTried = testModel
+            Log.d(TAG, "Model = $testModel | Request started (Validation)")
+
+            try {
+                val url = GeminiConfig.getGenerateContentUrl(testModel, trimmed)
+                val requestJson = JSONObject().apply {
+                    val contents = JSONArray().apply {
+                        put(JSONObject().apply {
+                            put("role", "user")
+                            put("parts", JSONArray().apply {
+                                put(JSONObject().apply { put("text", "Say OK") })
+                            })
                         })
-                    })
+                    }
+                    put("contents", contents)
                 }
-                put("contents", contents)
-            }
-            val body = requestJson.toString().toRequestBody(jsonMediaType)
-            val request = Request.Builder().url(url).post(body).build()
+                val body = requestJson.toString().toRequestBody(jsonMediaType)
+                val request = Request.Builder().url(url).post(body).build()
 
-            client.newCall(request).execute().use { response ->
-                val code = response.code
-                val responseBody = response.body?.string() ?: ""
+                val (code, responseBody) = executeCancellable(request)
 
-                if (response.isSuccessful) {
-                    Log.d(TAG, "Response = 200 (Validation Success)")
-                    Pair(true, "API Key मान्य (Valid) है और सक्रिय रूप से कनेक्ट हो गई! (Model: $testModel)")
+                if (code in 200..299) {
+                    lastKeyRejected = false
+                    Log.d(TAG, "Response = $code (Validation Success on $testModel)")
+                    return@withContext Pair(true, "API Key मान्य (Valid) है और सक्रिय रूप से कनेक्ट हो गई! (Model: $testModel)")
                 } else {
                     val errorDetails = parseErrorResponse(code, responseBody)
+                    lastError = errorDetails
                     Log.d(TAG, "HTTP $code Reason = ${errorDetails.type}")
 
-                    val msg = when (errorDetails.type) {
-                        GeminiErrorType.MODEL_NOT_FOUND ->
-                            "अमान्य मॉडल ($code - MODEL_NOT_FOUND): मॉडल '$testModel' उपलब्ध नहीं है।"
-                        GeminiErrorType.INVALID_API_KEY ->
-                            "अमान्य API Key ($code - INVALID_API_KEY): ${errorDetails.userFriendlyMessage}"
+                    when (errorDetails.type) {
+                        GeminiErrorType.MODEL_NOT_FOUND -> continue
+                        GeminiErrorType.INVALID_API_KEY -> {
+                            lastKeyRejected = true
+                            return@withContext Pair(false, "अमान्य API Key ($code - INVALID_API_KEY): ${errorDetails.userFriendlyMessage}")
+                        }
                         GeminiErrorType.RATE_LIMITED ->
-                            "रेट लिमिट ($code - RATE_LIMITED): API कोटा समाप्त हो गया है। कृपया बाद में प्रयास करें।"
+                            return@withContext Pair(false, "रेट लिमिट ($code - RATE_LIMITED): API कोटा समाप्त हो गया है। कृपया बाद में प्रयास करें।")
                         GeminiErrorType.SERVER_ERROR ->
-                            "सर्वर त्रुटि ($code - SERVER_ERROR): Google सर्वर अस्थायी रूप से अनुपलब्ध है।"
+                            return@withContext Pair(false, "सर्वर त्रुटि ($code - SERVER_ERROR): Google सर्वर अस्थायी रूप से अनुपलब्ध है।")
                         GeminiErrorType.NETWORK_ERROR ->
-                            "नेटवर्क त्रुटि (NETWORK_ERROR): कनेक्शन जांचें।"
+                            return@withContext Pair(false, "नेटवर्क त्रुटि (NETWORK_ERROR): कनेक्शन जांचें।")
                         GeminiErrorType.UNKNOWN_ERROR ->
-                            "त्रुटि ($code - UNKNOWN_ERROR): ${errorDetails.userFriendlyMessage}"
+                            return@withContext Pair(false, "त्रुटि ($code - UNKNOWN_ERROR): ${errorDetails.userFriendlyMessage}")
                     }
-                    Pair(false, msg)
                 }
+            } catch (e: CancellationException) {
+                Log.d(TAG, "Validation request cancelled.")
+                throw e
+            } catch (e: IOException) {
+                Log.d(TAG, "Network error during validation")
+                return@withContext Pair(false, "नेटवर्क त्रुटि (NETWORK_ERROR): इंटरनेट कनेक्शन चेक करें।")
+            } catch (e: Exception) {
+                val safeMsg = PrivacyFilter.redactSensitive(e.localizedMessage ?: "इंटरनेट कनेक्शन चेक करें")
+                Log.d(TAG, "Validation failed: $safeMsg")
+                return@withContext Pair(false, "कनेक्शन त्रुटि: $safeMsg")
             }
-        } catch (e: CancellationException) {
-            Log.d(TAG, "Validation request cancelled.")
-            throw e
-        } catch (e: IOException) {
-            Log.d(TAG, "Network error during validation")
-            Pair(false, "नेटवर्क त्रुटि (NETWORK_ERROR): इंटरनेट कनेक्शन चेक करें।")
-        } catch (e: Exception) {
-            Log.d(TAG, "Validation failed: ${e.localizedMessage}")
-            Pair(false, "कनेक्शन त्रुटि: ${e.localizedMessage ?: "इंटरनेट कनेक्शन चेक करें"}")
+        }
+
+        val err = lastError
+        if (err != null && err.type == GeminiErrorType.MODEL_NOT_FOUND) {
+            Pair(false, "अमान्य मॉडल (${err.httpCode ?: 404} - MODEL_NOT_FOUND): मॉडल '$lastModelTried' उपलब्ध नहीं है।")
+        } else {
+            Pair(false, "कनेक्शन त्रुटि: ${err?.userFriendlyMessage ?: "Validation असफल"}")
         }
     }
 
-    private fun parseErrorResponse(code: Int, responseBody: String): GeminiErrorDetails {
+    private suspend fun executeCancellable(request: Request): Pair<Int, String> =
+        suspendCancellableCoroutine { continuation ->
+            val call = client.newCall(request)
+            continuation.invokeOnCancellation {
+                call.cancel()
+            }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (!continuation.isCancelled) {
+                        continuation.resumeWithException(e)
+                    }
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    response.use { res ->
+                        val bodyString = try {
+                            res.body?.string() ?: ""
+                        } catch (e: IOException) {
+                            if (!continuation.isCancelled) {
+                                continuation.resumeWithException(e)
+                            }
+                            return
+                        }
+                        if (!continuation.isCancelled) {
+                            continuation.resume(Pair(res.code, bodyString))
+                        }
+                    }
+                }
+            })
+        }
+
+    internal fun extractTextFromResponse(responseBody: String): String {
+        return try {
+            val responseJson = JSONObject(responseBody)
+            val candidates = responseJson.optJSONArray("candidates") ?: return ""
+            if (candidates.length() == 0) return ""
+            val content = candidates.getJSONObject(0).optJSONObject("content") ?: return ""
+            val parts = content.optJSONArray("parts") ?: return ""
+            val extractedParts = ArrayList<Pair<String, Boolean>>(parts.length())
+            for (i in 0 until parts.length()) {
+                val part = parts.optJSONObject(i) ?: continue
+                extractedParts.add(
+                    Pair(part.optString("text", ""), part.optBoolean("thought", false))
+                )
+            }
+            joinResponseParts(extractedParts)
+        } catch (e: Exception) {
+            ""
+        }
+    }
+
+    internal fun joinResponseParts(parts: List<Pair<String, Boolean>>): String {
+        val sb = StringBuilder()
+        for ((text, isThought) in parts) {
+            if (isThought || text.isEmpty()) continue
+            if (sb.isNotEmpty()) sb.append("\n")
+            sb.append(text)
+        }
+        return sb.toString().trim()
+    }
+
+    internal fun parseErrorResponse(code: Int, responseBody: String): GeminiErrorDetails {
         var rawMessage = ""
         try {
             val json = JSONObject(responseBody)
@@ -274,27 +399,33 @@ class GeminiService(private val getCustomApiKey: () -> String) {
                 rawMessage = errObj.optString("message", "")
             }
         } catch (e: Exception) {
-            rawMessage = responseBody.take(100)
+            rawMessage = responseBody.take(160)
         }
+        val redactedMessage = PrivacyFilter.redactSensitive(rawMessage)
 
         val type = when {
             code == 404 -> GeminiErrorType.MODEL_NOT_FOUND
             code == 429 -> GeminiErrorType.RATE_LIMITED
             code in 500..599 -> GeminiErrorType.SERVER_ERROR
-            code == 400 || code == 401 || code == 403 -> {
-                val lower = rawMessage.lowercase()
-                if (lower.contains("api_key") || lower.contains("api key") || lower.contains("permission") || lower.contains("unauthenticated") || lower.contains("credential") || lower.contains("not valid")) {
+            code == 401 || code == 403 -> GeminiErrorType.INVALID_API_KEY
+            code == 400 -> {
+                val lower = redactedMessage.lowercase()
+                if (lower.contains("api_key") || lower.contains("api key") ||
+                    lower.contains("permission") || lower.contains("unauthenticated") ||
+                    lower.contains("credential") || lower.contains("not valid") ||
+                    lower.contains("invalid key")
+                ) {
                     GeminiErrorType.INVALID_API_KEY
                 } else if (lower.contains("quota") || lower.contains("rate")) {
                     GeminiErrorType.RATE_LIMITED
                 } else {
-                    GeminiErrorType.INVALID_API_KEY
+                    GeminiErrorType.UNKNOWN_ERROR
                 }
             }
             else -> GeminiErrorType.UNKNOWN_ERROR
         }
 
-        val userFriendly = if (rawMessage.isNotBlank()) rawMessage else "HTTP $code"
-        return GeminiErrorDetails(type, code, rawMessage, userFriendly)
+        val userFriendly = if (redactedMessage.isNotBlank()) redactedMessage else "HTTP $code"
+        return GeminiErrorDetails(type, code, redactedMessage, userFriendly)
     }
 }

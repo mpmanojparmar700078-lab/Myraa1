@@ -91,6 +91,13 @@ class MyraCore(
         logDiagnostic("MYRA_CORE", "Active request cancelled by user.")
     }
 
+    fun clearRuntimeState() {
+        cancelActiveRequest()
+        commandFailureTracker.clear()
+        conversationContext.clear()
+        logDiagnostic("MYRA_CORE", "Conversation context and runtime state cleared.")
+    }
+
     suspend fun executeUserQuery(
         rawQuery: String,
         installedApps: List<InstalledAppInfo>,
@@ -124,15 +131,15 @@ class MyraCore(
             val decision = planDecision(rawQuery, normalized, installedApps)
             logDiagnostic("DECISION", "Selected source: ${decision.source} (confidence: ${String.format("%.2f", decision.confidence)}) - ${decision.explanation}")
 
-            // Update user message with classified intent and category
-            conversationContext.recordUserTurn(rawQuery, decision.intent, decision.intent.category)
+            // Update user message with classified intent and resolved topic (no duplicate record)
+            val resolvedTopicId = conversationContext.topicManager.getActiveTopicId()
+            conversationContext.updateLastUserMessageMetadata(rawQuery, decision.intent.type, resolvedTopicId)
 
             // 3. Local Context Questions & Direct Non-Action Intents
             when (decision.intent.type) {
                 IntentType.API_KEY_STATUS_QUERY -> {
                     val status = geminiService.getApiKeyStatus()
                     val reply = responseEngine.generateApiKeyStatusResponse(status)
-                    conversationContext.recordAssistantTurn(reply, MessageCategory.API_KEY_STATUS_QUERY)
                     conversationContext.recordAssistantResponse(reply, intent = IntentType.API_KEY_STATUS_QUERY, relatedRequestId = requestId)
                     logDiagnostic("API_KEY_STATUS", "Reporting status: $reply")
                     return ExecutionResult(
@@ -149,7 +156,6 @@ class MyraCore(
                     } else {
                         conversationContext.formatPreviousUserQuestionResponse()
                     }
-                    conversationContext.recordAssistantTurn(reply, MessageCategory.CONTEXT_QUESTION)
                     conversationContext.recordAssistantResponse(reply, intent = IntentType.CONTEXT_QUERY, relatedRequestId = requestId)
                     logDiagnostic("CONTEXT_QUERY", "Answering context query: $reply")
                     return ExecutionResult(
@@ -162,7 +168,6 @@ class MyraCore(
                 }
                 IntentType.ASSISTANT_RECALL_QUERY -> {
                     val reply = conversationContext.formatPreviousAssistantMessageResponse()
-                    conversationContext.recordAssistantTurn(reply, MessageCategory.ASSISTANT_RECALL_QUERY)
                     conversationContext.recordAssistantResponse(reply, intent = IntentType.ASSISTANT_RECALL_QUERY, relatedRequestId = requestId)
                     logDiagnostic("ASSISTANT_RECALL", "Answering assistant recall query: $reply")
                     return ExecutionResult(
@@ -175,7 +180,6 @@ class MyraCore(
                 }
                 IntentType.WHY_QUERY -> {
                     val reply = responseEngine.generateWhyResponse(conversationContext, recentRequestContext)
-                    conversationContext.recordAssistantTurn(reply, MessageCategory.WHY_QUESTION)
                     conversationContext.recordAssistantResponse(reply, intent = IntentType.WHY_QUERY, relatedRequestId = requestId)
                     logDiagnostic("WHY_QUERY", "Answering why query: $reply")
                     return ExecutionResult(
@@ -188,7 +192,6 @@ class MyraCore(
                 }
                 IntentType.META_CONVERSATION -> {
                     val reply = responseEngine.generateMetaConversationResponse(conversationContext)
-                    conversationContext.recordAssistantTurn(reply, MessageCategory.META_CONVERSATION)
                     conversationContext.recordAssistantResponse(reply, intent = IntentType.META_CONVERSATION, relatedRequestId = requestId)
                     logDiagnostic("META_CONVERSATION", "Answering meta conversation: $reply")
                     return ExecutionResult(
@@ -211,7 +214,6 @@ class MyraCore(
                     } else {
                         conversationContext.formatPreviousUserMessageResponse()
                     }
-                    conversationContext.recordAssistantTurn(recallReply, MessageCategory.CONTEXT_QUESTION)
                     conversationContext.recordAssistantResponse(recallReply, intent = decision.intent.type, relatedRequestId = requestId)
                     logDiagnostic("CONTEXT_QUERY", "Answering recall query: $recallReply")
                     return ExecutionResult(
@@ -238,7 +240,6 @@ class MyraCore(
                     } else {
                         conversationContext.formatPreviousTopicResponse()
                     }
-                    conversationContext.recordAssistantTurn(topicReply, MessageCategory.TOPIC_QUERY)
                     conversationContext.recordAssistantResponse(topicReply, intent = decision.intent.type, relatedRequestId = requestId)
                     logDiagnostic("TOPIC_QUERY", "Answering topic query: $topicReply")
                     return ExecutionResult(
@@ -277,7 +278,6 @@ class MyraCore(
                     } else {
                         recentRequestContext.formatLastExecutionReport()
                     }
-                    conversationContext.recordAssistantTurn(reportReply, MessageCategory.EXECUTION_STATUS)
                     conversationContext.recordAssistantResponse(reportReply, intent = decision.intent.type, relatedRequestId = requestId)
                     logDiagnostic("CONTEXT_QUERY", "Answering status report: $reportReply")
                     return ExecutionResult(
@@ -290,7 +290,6 @@ class MyraCore(
                 }
                 IntentType.EXPLAIN_LAST_FAILURE -> {
                     val explainReply = recentRequestContext.formatLastFailureExplanation()
-                    conversationContext.recordAssistantTurn(explainReply, MessageCategory.EXECUTION_STATUS)
                     conversationContext.recordAssistantResponse(explainReply, intent = decision.intent.type, relatedRequestId = requestId)
                     logDiagnostic("CONTEXT_QUERY", "Answering failure explanation: $explainReply")
                     return ExecutionResult(
@@ -304,11 +303,11 @@ class MyraCore(
                 IntentType.RETRY_LAST_REQUEST -> {
                     val lastReq = recentRequestContext.getLastRequest()
                     if (lastReq != null) {
+                        commandFailureTracker.remove(lastReq.normalizedCommand)
                         logDiagnostic("RETRY", "Retrying last command: \"${lastReq.rawUserCommand}\"")
                         return executeUserQuery(lastReq.rawUserCommand, installedApps, recentConversationContext)
                     } else {
                         val noCmdMsg = "दोहराने के लिए कोई पिछला एक्शन नहीं मिला।"
-                        conversationContext.recordAssistantTurn(noCmdMsg, MessageCategory.RETRY_REQUEST)
                         conversationContext.recordAssistantResponse(noCmdMsg, intent = decision.intent.type, relatedRequestId = requestId)
                         return ExecutionResult(
                             replyText = noCmdMsg,
@@ -331,7 +330,6 @@ class MyraCore(
                         )
                     }
                     val feedbackReply = resultReporter.formatFailureFeedbackResponse(lastReq?.rawUserCommand)
-                    conversationContext.recordAssistantTurn(feedbackReply, MessageCategory.FAILURE_FEEDBACK)
                     conversationContext.recordAssistantResponse(feedbackReply, intent = decision.intent.type, relatedRequestId = requestId)
                     return ExecutionResult(
                         replyText = feedbackReply,
@@ -354,7 +352,6 @@ class MyraCore(
                         )
                     }
                     val corrReply = resultReporter.formatCorrectionResponse(correctionText)
-                    conversationContext.recordAssistantTurn(corrReply, MessageCategory.CORRECTION)
                     conversationContext.recordAssistantResponse(corrReply, intent = decision.intent.type, relatedRequestId = requestId)
                     return ExecutionResult(
                         replyText = corrReply,
@@ -368,9 +365,8 @@ class MyraCore(
                     val prefKey = decision.intent.executionPreference ?: "PERFORM_STEPS_AUTOMATICALLY"
                     memoryRepository.setAssistantPreference(prefKey, "true")
                     val metaReply = resultReporter.formatMetaInstructionResponse(decision.intent.metaInstruction)
-                    conversationContext.recordAssistantTurn(metaReply, MessageCategory.META_INSTRUCTION)
                     conversationContext.recordAssistantResponse(metaReply, intent = decision.intent.type, relatedRequestId = requestId)
-                    recentRequestContext.recordNewRequest(
+                    conversationContext.recordNewRequest(
                         requestId = requestId,
                         rawCommand = rawQuery,
                         normalizedCommand = normalized,
@@ -378,7 +374,8 @@ class MyraCore(
                         targetApp = null,
                         query = null,
                         plannedActions = listOf("SET_EXECUTION_PREFERENCE"),
-                        metaInstruction = decision.intent.metaInstruction
+                        metaInstruction = decision.intent.metaInstruction,
+                        topicId = resolvedTopicId
                     )
                     recentRequestContext.updateRequestState(
                         requestId = requestId,
@@ -414,8 +411,6 @@ class MyraCore(
                         requestId = requestId
                     )
                     logDiagnostic("CONVERSATION", "Direct response for category $cat: ${generated.text}")
-                    conversationContext.recordUserTurn(rawQuery, decision.intent, cat)
-                    conversationContext.recordAssistantTurn(generated.text, cat)
                     conversationContext.recordAssistantResponse(generated.text, intent = decision.intent.type, relatedRequestId = requestId)
                     return ExecutionResult(
                         replyText = generated.text,
@@ -433,11 +428,16 @@ class MyraCore(
                         else -> MessageCategory.QUESTION
                     }
                     val isConfigured = geminiService.isConfigured()
-                    val (replyText, decSource) = if (isConfigured) {
+                    val (replyText, decSource, aiSuccess, aiError) = if (isConfigured) {
                         val boundedContext = conversationContext.buildBoundedContext(rawQuery).ifBlank { recentConversationContext }
                         logDiagnostic("GEMINI_CHAT", "Routing conversational query '$rawQuery' to Gemini API...")
-                        val aiResponse = geminiService.generateResponse(rawQuery, boundedContext)
-                        Pair(aiResponse, DecisionSource.GEMINI)
+                        val aiResult = geminiService.generateResponseDetailed(rawQuery, boundedContext)
+                        if (aiResult.isSuccess) {
+                            logDiagnostic("GEMINI_CHAT", "Gemini succeeded via model=${aiResult.modelUsed}")
+                        } else {
+                            logDiagnostic("GEMINI_CHAT", "Gemini failed: ${aiResult.errorType}")
+                        }
+                        Quad(aiResult.text, DecisionSource.GEMINI, aiResult.isSuccess, aiResult.errorType?.name)
                     } else {
                         logDiagnostic("API_KEY_CHECK", "API key not configured for conversational intent ${decision.intent.type}.")
                         val generated = responseEngine.generateResponse(
@@ -446,17 +446,22 @@ class MyraCore(
                             context = conversationContext,
                             requestId = requestId
                         )
-                        Pair(generated.text, DecisionSource.LOCAL_PARSER)
+                        Quad(generated.text, DecisionSource.LOCAL_PARSER, false, "API_KEY_NOT_CONFIGURED")
                     }
-                    conversationContext.recordUserTurn(rawQuery, decision.intent, cat)
-                    conversationContext.recordAssistantTurn(replyText, cat)
                     conversationContext.recordAssistantResponse(replyText, intent = decision.intent.type, relatedRequestId = requestId)
                     return ExecutionResult(
                         replyText = replyText,
                         intent = decision.intent,
-                        actionResult = ActionResult(success = true, isVerified = true, message = replyText),
+                        actionResult = ActionResult(
+                            success = aiSuccess,
+                            isVerified = aiSuccess,
+                            message = replyText,
+                            error = aiError
+                        ),
                         decisionSource = decSource,
-                        confidence = 1.0f
+                        confidence = if (aiSuccess) 1.0f else 0.5f,
+                        overallStatus = if (aiSuccess) RequestState.SUCCESS else RequestState.FAILED,
+                        verificationStatus = aiSuccess
                     )
                 }
                 else -> { /* Proceed to normal execution */ }
@@ -496,7 +501,7 @@ class MyraCore(
                 )
             }
 
-            recentRequestContext.recordNewRequest(
+            conversationContext.recordNewRequest(
                 requestId = requestId,
                 rawCommand = rawQuery,
                 normalizedCommand = normalized,
@@ -504,9 +509,9 @@ class MyraCore(
                 targetApp = decision.intent.app,
                 query = decision.intent.query,
                 plannedActions = plannedActions,
-                tasks = recordedTasks
+                tasks = recordedTasks,
+                topicId = resolvedTopicId
             )
-            conversationContext.recordUserTurn(rawQuery, decision.intent, decision.intent.category)
             recentRequestContext.updateRequestState(requestId, RequestState.PLANNING)
 
             // 4. Execute according to decision
@@ -527,9 +532,14 @@ class MyraCore(
                 } else {
                     logDiagnostic("GEMINI_FALLBACK", "Calling Gemini API fallback for reasoning...")
                     val boundedContext = conversationContext.buildBoundedContext(rawQuery).ifBlank { recentConversationContext }
-                    val aiResponse = geminiService.generateResponse(rawQuery, boundedContext)
-                    logDiagnostic("GEMINI_FALLBACK", "Gemini returned: \"${aiResponse.take(50)}...\"")
-                    ActionResult(success = true, isVerified = true, message = aiResponse)
+                    val aiResult = geminiService.generateResponseDetailed(rawQuery, boundedContext)
+                    logDiagnostic("GEMINI_FALLBACK", "Gemini returned (success=${aiResult.isSuccess}, model=${aiResult.modelUsed}): \"${aiResult.text.take(50)}...\"")
+                    ActionResult(
+                        success = aiResult.isSuccess,
+                        isVerified = aiResult.isSuccess,
+                        message = aiResult.text,
+                        error = aiResult.errorType?.name
+                    )
                 }
             }
 
@@ -568,7 +578,6 @@ class MyraCore(
                 result = reqResult,
                 isSearchOnlyStarted = isSearchOnly && result.success
             )
-            conversationContext.recordAssistantTurn(finalReply, decision.intent.category)
             conversationContext.recordAssistantResponse(finalReply, intent = decision.intent.type, relatedRequestId = requestId)
             conversationContext.recordExecutionResult(
                 DetailedExecutionResult(
@@ -612,16 +621,36 @@ class MyraCore(
             recentRequestContext.updateRequestState(requestId, RequestState.CANCELLED)
             throw e
         } catch (e: Exception) {
-            logDiagnostic("MYRA_CORE", "Execution error in request #$requestId: ${e.message}")
-            val errorMsg = "माफ़ कीजिए, एक्शन पूरा करने में त्रुटि आई: ${e.message}"
-            val errResult = ActionResult(success = false, message = errorMsg, error = e.localizedMessage)
-            recentRequestContext.updateRequestState(requestId, RequestState.FAILED, RequestResult(requestId = requestId, state = RequestState.FAILED, summary = errorMsg, failureReason = e.message))
+            val safeError = PrivacyFilter.redactSensitive(e.message ?: "Unknown error")
+            logDiagnostic("MYRA_CORE", "Execution error in request #$requestId: $safeError")
+            val errorMsg = "माफ़ कीजिए, एक्शन पूरा करने में त्रुटि आई: $safeError"
+            val errResult = ActionResult(success = false, isVerified = false, message = errorMsg, error = safeError)
+            recentRequestContext.updateRequestState(
+                requestId,
+                RequestState.FAILED,
+                RequestResult(requestId = requestId, state = RequestState.FAILED, summary = errorMsg, failureReason = safeError)
+            )
+            conversationContext.recordAssistantResponse(errorMsg, intent = IntentType.UNKNOWN, relatedRequestId = requestId)
+            conversationContext.recordExecutionResult(
+                DetailedExecutionResult(
+                    requestId = requestId,
+                    userCommand = rawQuery,
+                    intent = ParsedIntent(type = IntentType.UNKNOWN),
+                    currentState = RequestState.FAILED,
+                    verificationStatus = false,
+                    finalStatus = ExecutionStatus.FAILED,
+                    summary = errorMsg,
+                    failureReason = safeError
+                )
+            )
             return ExecutionResult(
                 replyText = errorMsg,
                 intent = ParsedIntent(type = IntentType.UNKNOWN),
                 actionResult = errResult,
                 decisionSource = DecisionSource.LOCAL_PARSER,
-                confidence = 0.0f
+                confidence = 0.0f,
+                overallStatus = RequestState.FAILED,
+                verificationStatus = false
             )
         }
     }
@@ -642,12 +671,19 @@ class MyraCore(
             )
         }
 
-        // Step 2b: Local Learned Skills
+        // Step 2b: Local Learned Skills (ignore empty/trivial patterns to prevent false hijacking)
         val learnedSkills = memoryRepository.getEnabledSkills()
         for (skill in learnedSkills) {
             if (!skill.isEnabled) continue
-            val patterns = skill.triggerPatternsJson.replace("[", "").replace("]", "").replace("\"", "").split(",").map { it.trim().lowercase() }
-            if (patterns.any { normalized.contains(it) || it.contains(normalized) }) {
+            val patterns = skill.triggerPatternsJson
+                .replace("[", "")
+                .replace("]", "")
+                .replace("\"", "")
+                .split(",")
+                .map { it.trim().lowercase() }
+                .filter { it.length >= 2 }
+            if (patterns.isEmpty()) continue
+            if (patterns.any { normalized == it || normalized.contains(it) }) {
                 val conf = confidenceEngine.calculateSkillConfidence(skill)
                 return ExecutionDecision(
                     source = DecisionSource.LEARNED_SKILL,
@@ -736,7 +772,13 @@ class MyraCore(
                         if (match != null) {
                             appLauncher.launchAppByPackage(match.packageName)
                         } else {
-                            appLauncher.performWebSearch(rawQuery)
+                            val appLabel = intent.app?.ifBlank { rawQuery } ?: rawQuery
+                            ActionResult(
+                                success = false,
+                                isVerified = false,
+                                message = "'$appLabel' ऐप इस डिवाइस पर नहीं मिला। कृपया ऐप का नाम जांचें।",
+                                error = "App not found: $appLabel"
+                            )
                         }
                     }
                 }
@@ -754,8 +796,10 @@ class MyraCore(
                 val res = appLauncher.searchYouTube(q)
                 ActionResult(
                     success = res.success,
-                    isVerified = res.success,
-                    message = if (res.success) "YouTube पर '$q' खोजा जा रहा है..." else "YouTube खोजने में विफल"
+                    isVerified = false,
+                    partial = res.success,
+                    message = if (res.success) "YouTube पर '$q' खोजा जा रहा है..." else "YouTube खोजने में विफल: ${res.message}",
+                    error = res.error
                 )
             }
 
@@ -765,51 +809,111 @@ class MyraCore(
             }
 
             IntentType.GO_BACK -> {
-                screenControlEngine.executeStep(ActionStep(stepId = 1, actionType = "BACK"))
-                ActionResult(success = true, isVerified = true, message = "पीछे जाया गया।")
+                val step = screenControlEngine.executeStep(ActionStep(stepId = 1, actionType = "BACK"))
+                ActionResult(
+                    success = step.success,
+                    isVerified = step.success,
+                    message = if (step.success) "पीछे जाया गया।" else "पीछे नहीं जा पाई: ${step.error ?: "एक्सेसिबिलिटी अनुमति जांचें।"}",
+                    error = step.error
+                )
             }
 
             IntentType.GO_HOME -> {
-                screenControlEngine.executeStep(ActionStep(stepId = 1, actionType = "HOME"))
-                ActionResult(success = true, isVerified = true, message = "होम स्क्रीन पर जाया गया।")
+                val step = screenControlEngine.executeStep(ActionStep(stepId = 1, actionType = "HOME"))
+                ActionResult(
+                    success = step.success,
+                    isVerified = step.success,
+                    message = if (step.success) "होम स्क्रीन पर जाया गया।" else "होम स्क्रीन पर नहीं जा पाई: ${step.error ?: "एक्सेसिबिलिटी अनुमति जांचें।"}",
+                    error = step.error
+                )
             }
 
             IntentType.SCROLL_DOWN -> {
-                screenControlEngine.executeStep(ActionStep(stepId = 1, actionType = "SCROLL_DOWN"))
-                ActionResult(success = true, isVerified = true, message = "नीचे स्क्रॉल किया गया।")
+                val step = screenControlEngine.executeStep(ActionStep(stepId = 1, actionType = "SCROLL_DOWN"))
+                ActionResult(
+                    success = step.success,
+                    isVerified = step.success,
+                    message = if (step.success) "नीचे स्क्रॉल किया गया।" else "नीचे स्क्रॉल नहीं हो सका: ${step.error ?: "एक्सेसिबिलिटी अनुमति जांचें।"}",
+                    error = step.error
+                )
             }
 
             IntentType.SCROLL_UP -> {
-                screenControlEngine.executeStep(ActionStep(stepId = 1, actionType = "SCROLL_UP"))
-                ActionResult(success = true, isVerified = true, message = "ऊपर स्क्रॉल किया गया।")
+                val step = screenControlEngine.executeStep(ActionStep(stepId = 1, actionType = "SCROLL_UP"))
+                ActionResult(
+                    success = step.success,
+                    isVerified = step.success,
+                    message = if (step.success) "ऊपर स्क्रॉल किया गया।" else "ऊपर स्क्रॉल नहीं हो सका: ${step.error ?: "एक्सेसिबिलिटी अनुमति जांचें।"}",
+                    error = step.error
+                )
             }
 
             IntentType.PLAY -> {
-                screenControlEngine.executeStep(ActionStep(stepId = 1, actionType = "CLICK", target = "play"))
-                ActionResult(success = true, isVerified = true, message = "प्ले किया जा रहा है।")
+                val step = screenControlEngine.executeStep(ActionStep(stepId = 1, actionType = "CLICK", target = "play"))
+                ActionResult(
+                    success = step.success,
+                    isVerified = step.success,
+                    message = if (step.success) "प्ले बटन दबाया गया।" else "प्ले बटन नहीं मिला या क्लिक नहीं हो सका: ${step.error ?: "एक्सेसिबिलिटी अनुमति जांचें।"}",
+                    error = step.error
+                )
             }
 
             IntentType.PAUSE -> {
-                screenControlEngine.executeStep(ActionStep(stepId = 1, actionType = "CLICK", target = "pause"))
-                ActionResult(success = true, isVerified = true, message = "पॉज़ किया गया।")
+                val step = screenControlEngine.executeStep(ActionStep(stepId = 1, actionType = "CLICK", target = "pause"))
+                ActionResult(
+                    success = step.success,
+                    isVerified = step.success,
+                    message = if (step.success) "पॉज़ बटन दबाया गया।" else "पॉज़ बटन नहीं मिला या क्लिक नहीं हो सका: ${step.error ?: "एक्सेसिबिलिटी अनुमति जांचें।"}",
+                    error = step.error
+                )
             }
 
             IntentType.READ_SCREEN -> {
-                val snapshot = screenControlEngine.getCurrentSnapshot()
-                val visibleTexts = snapshot.visibleNodes.mapNotNull { it.text ?: it.contentDescription }.distinct().take(10)
-                val summary = if (visibleTexts.isNotEmpty()) {
-                    "स्क्रीन पर दिखाई दे रहा है: " + visibleTexts.joinToString(", ")
+                if (!screenControlEngine.isAccessibilityActive) {
+                    ActionResult(
+                        success = false,
+                        isVerified = false,
+                        message = "स्क्रीन पढ़ने के लिए एक्सेसिबिलिटी सेवा (Accessibility Service) चालू करना आवश्यक है।",
+                        error = "Accessibility service inactive"
+                    )
                 } else {
-                    "स्क्रीन पर कोई टेक्स्ट नहीं मिला (एक्सेसिबिलिटी परमिशन चेक करें)।"
+                    val snapshot = screenControlEngine.getCurrentSnapshot()
+                    val visibleTexts = snapshot.visibleNodes.mapNotNull { it.text ?: it.contentDescription }.distinct().take(10)
+                    if (visibleTexts.isNotEmpty()) {
+                        ActionResult(
+                            success = true,
+                            isVerified = true,
+                            message = "स्क्रीन पर दिखाई दे रहा है: " + visibleTexts.joinToString(", ")
+                        )
+                    } else {
+                        ActionResult(
+                            success = false,
+                            isVerified = false,
+                            message = "स्क्रीन पर कोई टेक्स्ट नहीं मिला।",
+                            error = "No readable screen nodes found"
+                        )
+                    }
                 }
-                ActionResult(success = true, isVerified = true, message = summary)
             }
 
             IntentType.EXECUTE_SKILL -> {
                 if (intent.target != null) {
-                    appLauncher.launchAppByPackage(intent.target)
+                    val res = appLauncher.launchAppByPackage(intent.target)
+                    ActionResult(
+                        success = res.success,
+                        isVerified = false,
+                        partial = res.success,
+                        message = if (res.success) "स्किल '${intent.skillName}' शुरू किया गया।" else "स्किल '${intent.skillName}' विफल रहा: ${res.message}",
+                        error = res.error
+                    )
+                } else {
+                    ActionResult(
+                        success = false,
+                        isVerified = false,
+                        message = "स्किल '${intent.skillName}' के लिए कोई लक्ष्य ऐप कॉन्फ़िगर नहीं है।",
+                        error = "Missing target app for skill"
+                    )
                 }
-                ActionResult(success = true, isVerified = true, message = "स्किल '${intent.skillName}' निष्पादित किया गया।")
             }
 
             IntentType.CANCEL_REQUEST -> {
@@ -865,13 +969,24 @@ class MyraCore(
 
         // Step 2: Wait for YouTube foreground
         task?.state = RequestState.WAITING_FOR_SCREEN
-        val isForeground = screenControlEngine.waitForPackage("youtube", timeoutMs = 2500L)
-        if (isForeground) {
-            task?.completedActions?.add("VERIFY_YOUTUBE_FOREGROUND")
+        val isForeground = screenControlEngine.waitForPackage("youtube", timeoutMs = 3000L)
+        if (!isForeground) {
+            task?.failedActions?.add("VERIFY_YOUTUBE_FOREGROUND")
+            task?.state = RequestState.PARTIAL_SUCCESS
+            return ActionResult(
+                success = false,
+                partial = true,
+                isVerified = false,
+                message = "YouTube खोलने का प्रयास किया गया, लेकिन ऐप के फोरग्राउंड में आने की पुष्टि नहीं हो सकी।"
+            )
         }
+        task?.completedActions?.add("VERIFY_YOUTUBE_FOREGROUND")
 
-        // Step 3: Wait for search results to populate
-        delay(1500L)
+        // Step 3: Adaptively wait for search results to populate (faster than fixed sleep)
+        screenControlEngine.waitForCondition(timeoutMs = 3500L, intervalMs = 300L) { snap ->
+            youTubeResultAnalyzer.findBestMatchingVideo(snap.visibleNodes, query) != null ||
+                youTubeResultAnalyzer.findFirstVideoItem(snap.visibleNodes) != null
+        }
         val snapshotAfterSearch = screenControlEngine.getCurrentSnapshot()
 
         // Step 4: Semantic matching for video selection
@@ -995,7 +1110,11 @@ class MyraCore(
             success = true,
             isVerified = isChromeForeground,
             partial = !isChromeForeground,
-            message = "Chrome में '$target' खोला गया।"
+            message = if (isChromeForeground) {
+                "Chrome में '$target' खोला गया।"
+            } else {
+                "Chrome में '$target' खोलने का अनुरोध भेजा गया, लेकिन ब्राउज़र फोरग्राउंड में होने की पुष्टि नहीं हो पाई।"
+            }
         )
     }
 
@@ -1061,9 +1180,9 @@ class MyraCore(
         // Step 3: Read Screen
         steps.add(com.example.models.ExecutionStep(stepId = 3, action = "READ_SCREEN"))
         val snapshot = screenControlEngine.getCurrentSnapshot()
-        val readSuccess = snapshot.visibleNodes.isNotEmpty() || true
+        val readSuccess = screenControlEngine.isAccessibilityActive && snapshot.visibleNodes.isNotEmpty()
         steps[2] = steps[2].copy(
-            status = RequestState.ACTION_SUCCEEDED,
+            status = if (readSuccess) RequestState.ACTION_SUCCEEDED else RequestState.STEP_FAILED,
             completedAt = System.currentTimeMillis(),
             verification = readSuccess
         )
@@ -1099,6 +1218,13 @@ class MyraCore(
         )
 
         val challengeReply = resultReporter.formatChallengeResult(steps)
+        val allVerified = steps.all { it.verification }
+        val anyVerified = steps.any { it.verification }
+        val overallState = when {
+            allVerified -> RequestState.SUCCESS
+            anyVerified -> RequestState.PARTIAL_SUCCESS
+            else -> RequestState.FAILED
+        }
 
         val recordedTask = RecordedTask(
             taskId = "challenge_1",
@@ -1108,10 +1234,11 @@ class MyraCore(
             query = "https://www.google.com",
             plannedActions = steps.map { it.action },
             completedActions = steps.filter { it.verification }.map { it.action }.toMutableList(),
-            state = RequestState.SUCCESS
+            failedActions = steps.filterNot { it.verification }.map { it.action }.toMutableList(),
+            state = overallState
         )
 
-        recentRequestContext.recordNewRequest(
+        conversationContext.recordNewRequest(
             requestId = requestId,
             rawCommand = rawQuery,
             normalizedCommand = normalized,
@@ -1119,34 +1246,44 @@ class MyraCore(
             targetApp = "Chrome",
             query = "https://www.google.com",
             plannedActions = steps.map { it.action },
-            tasks = listOf(recordedTask)
+            tasks = listOf(recordedTask),
+            topicId = conversationContext.topicManager.getActiveTopicId()
         )
         recentRequestContext.updateRequestState(
             requestId = requestId,
-            state = RequestState.SUCCESS,
+            state = overallState,
             result = RequestResult(
                 requestId = requestId,
-                state = RequestState.SUCCESS,
+                state = overallState,
                 summary = challengeReply,
-                isVerified = true,
+                isVerified = allVerified,
                 steps = steps
             )
         )
+        conversationContext.recordAssistantResponse(challengeReply, intent = intent.type, relatedRequestId = requestId)
 
         return ExecutionResult(
             replyText = challengeReply,
             intent = intent,
             actionResult = ActionResult(
-                success = true,
-                isVerified = true,
+                success = allVerified,
+                partial = anyVerified && !allVerified,
+                isVerified = allVerified,
                 message = challengeReply,
                 executionSteps = steps
             ),
             decisionSource = DecisionSource.LOCAL_PARSER,
             confidence = 1.0f,
-            overallStatus = RequestState.SUCCESS,
-            verificationStatus = true,
+            overallStatus = overallState,
+            verificationStatus = allVerified,
             steps = steps
         )
     }
+
+    private data class Quad<A, B, C, D>(
+        val first: A,
+        val second: B,
+        val third: C,
+        val fourth: D
+    )
 }

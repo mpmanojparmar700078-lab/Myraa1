@@ -23,13 +23,23 @@ import com.example.voice.SpeechState
 import com.example.voice.SpeechToTextManager
 import com.example.voice.TextToSpeechManager
 import com.example.voice.TtsState
+import com.example.brain.PrivacyFilter
+import com.example.brain.TextNormalizer
+import com.example.models.ConversationMessage
+import com.example.models.MessageRole
+import com.example.models.TopicRecord
+import com.example.models.TopicStatus
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicBoolean
 
 class AssistantViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -113,7 +123,12 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     private val _installedApps = MutableStateFlow<List<InstalledAppInfo>>(emptyList())
     val installedApps: StateFlow<List<InstalledAppInfo>> = _installedApps.asStateFlow()
 
-    val sttErrorMessage: StateFlow<String?> = sttManager?.errorMessage ?: MutableStateFlow(null)
+    private val _sttErrorMessage = MutableStateFlow<String?>(null)
+    val sttErrorMessage: StateFlow<String?> = _sttErrorMessage.asStateFlow()
+
+    private val historyHydrated = AtomicBoolean(false)
+    private var hydrationJob: Job? = null
+    private var apiKeyValidationJob: Job? = null
 
     init {
         sttManager = SpeechToTextManager(application) { transcript, isFinal ->
@@ -127,9 +142,98 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 _speechState.value = it
             }
         }
+        viewModelScope.launch {
+            sttManager?.errorMessage?.collect {
+                _sttErrorMessage.value = it
+            }
+        }
+        hydrationJob = viewModelScope.launch {
+            hydrateConversationMemory()
+        }
         loadInstalledApps()
         if (memoryRepository.isForegroundServiceEnabled()) {
             MyraAssistantForegroundService.start(application)
+        }
+    }
+
+    private suspend fun hydrateConversationMemory() {
+        if (historyHydrated.get()) return
+        try {
+            val (persistedMsgs, persistedTopics) = withContext(Dispatchers.IO) {
+                val msgs = memoryRepository.getRecentMessages(50).reversed()
+                val topics = memoryRepository.getRecentTopics(30)
+                Pair(msgs, topics)
+            }
+
+            val domainTopics = persistedTopics.map { entity ->
+                TopicRecord(
+                    topicId = entity.topicId,
+                    topicLabel = entity.topicLabel,
+                    createdAt = entity.createdAt,
+                    lastActiveAt = entity.lastActiveAt,
+                    topicStatus = try {
+                        TopicStatus.valueOf(entity.topicStatus)
+                    } catch (e: Exception) {
+                        TopicStatus.PAUSED
+                    },
+                    summary = entity.summary
+                )
+            }
+
+            val domainMessages = persistedMsgs.map { entity ->
+                val role = when {
+                    entity.role.equals("ASSISTANT", ignoreCase = true) || !entity.isUser -> MessageRole.ASSISTANT
+                    entity.role.equals("SYSTEM", ignoreCase = true) -> MessageRole.SYSTEM
+                    else -> MessageRole.USER
+                }
+                val intentType = entity.actionType?.let {
+                    try { IntentType.valueOf(it) } catch (e: Exception) { IntentType.UNKNOWN }
+                } ?: IntentType.UNKNOWN
+
+                val source = entity.responseSource?.let {
+                    try { com.example.models.ResponseSource.valueOf(it) } catch (e: Exception) { null }
+                }
+
+                ConversationMessage(
+                    messageId = entity.messageId.ifBlank { "legacy_${entity.id}" },
+                    conversationId = entity.conversationId,
+                    timestamp = entity.timestamp,
+                    role = role,
+                    rawText = entity.text,
+                    normalizedText = entity.normalizedText ?: TextNormalizer.normalize(entity.text),
+                    intent = intentType,
+                    topicId = entity.topicId,
+                    responseSource = source,
+                    relatedRequestId = entity.relatedRequestId
+                )
+            }
+
+            if (historyHydrated.compareAndSet(false, true)) {
+                myraCore.conversationContext.hydrateFromPersistedHistory(domainMessages, domainTopics)
+                myraCore.logDiagnostic(
+                    "MEMORY_HYDRATE",
+                    "Restored ${domainMessages.size} message(s) and ${domainTopics.size} topic(s) from persistent DB."
+                )
+            }
+        } catch (e: Exception) {
+            myraCore.logDiagnostic("MEMORY_HYDRATE", "Failed to hydrate conversation history: ${e.localizedMessage}")
+        }
+    }
+
+    private suspend fun persistTopicsSnapshot() {
+        try {
+            val allTopics = myraCore.conversationContext.topicManager.getAllTopics()
+            for (topic in allTopics) {
+                memoryRepository.upsertTopic(
+                    topicId = topic.topicId,
+                    topicLabel = topic.topicLabel,
+                    status = topic.topicStatus.name,
+                    createdAt = topic.createdAt,
+                    lastActiveAt = topic.lastActiveAt
+                )
+            }
+        } catch (e: Exception) {
+            myraCore.logDiagnostic("TOPIC_SYNC", "Topic persistence failed: ${e.localizedMessage}")
         }
     }
 
@@ -160,11 +264,17 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     private fun processUserQuery(query: String) {
         val job = viewModelScope.launch {
             _assistantState.value = AssistantState.PROCESSING
-            memoryRepository.saveUserMessage(query)
+            hydrationJob?.join()
+            val normalized = TextNormalizer.normalize(query)
+            val savedUserMsgId = memoryRepository.saveUserMessage(
+                text = query,
+                normalizedText = normalized
+            )
 
             try {
                 val recentContext = messages.value.takeLast(4).joinToString("\n") {
-                    "${if (it.isUser) "User" else "Myra"}: ${it.text}"
+                    val safeText = PrivacyFilter.redactSensitive(it.text)
+                    "${if (it.isUser) "User" else "Myra"}: $safeText"
                 }
 
                 _assistantState.value = AssistantState.EXECUTING_ACTION
@@ -180,13 +290,28 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                     return@launch
                 }
 
+                val activeTopic = myraCore.conversationContext.topicManager.getActiveTopic()
+                val lastReqId = myraCore.recentRequestContext.getLastRequest()?.requestId
+                memoryRepository.updateMessageMetadata(
+                    id = savedUserMsgId,
+                    actionType = result.intent.type.name,
+                    normalizedText = normalized,
+                    topicId = activeTopic.topicId,
+                    topicLabel = activeTopic.topicLabel,
+                    relatedRequestId = lastReqId
+                )
+                persistTopicsSnapshot()
+
                 _assistantState.value = AssistantState.IDLE
                 memoryRepository.saveAssistantResponse(
                     text = result.replyText,
                     intent = result.intent,
                     result = result.actionResult,
                     executionSource = result.decisionSource.name,
-                    confidence = result.confidence
+                    confidence = result.confidence,
+                    topicId = activeTopic.topicId,
+                    topicLabel = activeTopic.topicLabel,
+                    relatedRequestId = lastReqId
                 )
 
                 if (_isVoiceOutputEnabled.value) {
@@ -196,9 +321,10 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             } catch (e: CancellationException) {
                 _assistantState.value = AssistantState.CANCELLED
             } catch (e: Exception) {
+                val safeErr = PrivacyFilter.redactSensitive(e.localizedMessage ?: "Unknown error")
                 _assistantState.value = AssistantState.ERROR
                 memoryRepository.saveAssistantResponse(
-                    text = "त्रुटि: ${e.localizedMessage}",
+                    text = "त्रुटि: $safeErr",
                     executionSource = "ERROR"
                 )
             }
@@ -247,12 +373,17 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     fun clearChatHistory() {
         viewModelScope.launch {
             memoryRepository.clearHistory()
+            memoryRepository.clearTopics()
+            myraCore.clearRuntimeState()
         }
     }
 
     fun loadInstalledApps() {
         viewModelScope.launch {
-            _installedApps.value = appLauncher.getInstalledApps()
+            val apps = withContext(Dispatchers.IO) {
+                appLauncher.getInstalledApps()
+            }
+            _installedApps.value = apps
         }
     }
 
@@ -279,17 +410,19 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         val trimmed = key.trim()
         _customApiKey.value = trimmed
         memoryRepository.setCustomApiKey(trimmed)
+        geminiService.resetKeyValidationState()
     }
 
     fun validateAndSaveApiKey(key: String) {
         val trimmed = key.trim()
+        apiKeyValidationJob?.cancel()
         if (trimmed.isBlank()) {
             setCustomApiKey("")
             _apiKeyValidationState.value = ApiKeyValidationState.Success("API Key हटा दी गई (Cleared)")
             return
         }
 
-        viewModelScope.launch {
+        apiKeyValidationJob = viewModelScope.launch {
             _apiKeyValidationState.value = ApiKeyValidationState.Validating
             val (isValid, message) = geminiService.validateApiKey(trimmed)
             if (isValid) {

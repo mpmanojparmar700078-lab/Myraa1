@@ -43,9 +43,9 @@ class ScreenControlEngine(
                 val target = step.target ?: ""
                 val matched = elementMatcher.findBestMatch(rootNode, target)
                 if (matched != null) {
-                    val clicked = matched.node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                    val clicked = performClickWithAncestorFallback(matched.node)
                     success = clicked
-                    if (!clicked) error = "Click action returned false on node (${matched.matchedField})"
+                    if (!clicked) error = "Click action returned false on node (${matched.matchedField}) and its ancestors"
                     else verifiedState = "Clicked element '$target' via ${matched.matchedField}"
                 } else {
                     success = false
@@ -96,12 +96,14 @@ class ScreenControlEngine(
 
             "BACK", "GO_BACK" -> {
                 success = service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
-                verifiedState = "Navigated back"
+                if (success) verifiedState = "Navigated back"
+                else error = "Global BACK action returned false"
             }
 
             "HOME", "GO_HOME" -> {
                 success = service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
-                verifiedState = "Navigated home"
+                if (success) verifiedState = "Navigated home"
+                else error = "Global HOME action returned false"
             }
 
             "WAIT" -> {
@@ -183,6 +185,22 @@ class ScreenControlEngine(
         val service = MyraAccessibilityService.activeService ?: return false
         val rootNode = service.rootInActiveWindow ?: return false
         val matched = elementMatcher.findBestMatch(rootNode, target) ?: return false
-        return matched.node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        return performClickWithAncestorFallback(matched.node)
+    }
+
+    private fun performClickWithAncestorFallback(node: AccessibilityNodeInfo, maxDepth: Int = 4): Boolean {
+        if (node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+            return true
+        }
+        var current = node.parent
+        var depth = 0
+        while (current != null && depth < maxDepth) {
+            if (current.isClickable && current.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                return true
+            }
+            current = current.parent
+            depth++
+        }
+        return false
     }
 }

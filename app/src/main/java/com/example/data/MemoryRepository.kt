@@ -102,6 +102,25 @@ class MemoryRepository(
         return messageDao.insertMessage(entity)
     }
 
+    suspend fun updateMessageMetadata(
+        id: Long,
+        actionType: String?,
+        normalizedText: String?,
+        topicId: String?,
+        topicLabel: String?,
+        relatedRequestId: Long?
+    ) {
+        if (id <= 0L) return
+        messageDao.updateMessageMetadata(
+            id = id,
+            actionType = actionType,
+            normalizedText = normalizedText,
+            topicId = topicId,
+            topicLabel = topicLabel,
+            relatedRequestId = relatedRequestId
+        )
+    }
+
     suspend fun getRecentMessages(limit: Int = 20): List<MessageEntity> {
         return messageDao.getRecentMessages(limit)
     }
@@ -142,6 +161,34 @@ class MemoryRepository(
 
     suspend fun updateTopicStatus(topicId: String, status: String) {
         topicDao?.updateTopicStatus(topicId, status)
+    }
+
+    suspend fun upsertTopic(topicId: String, topicLabel: String, status: String, createdAt: Long, lastActiveAt: Long) {
+        val dao = topicDao ?: return
+        val existing = dao.getTopicById(topicId)
+        if (existing != null) {
+            dao.updateTopic(
+                existing.copy(
+                    topicLabel = topicLabel,
+                    topicStatus = status,
+                    lastActiveAt = lastActiveAt
+                )
+            )
+        } else {
+            dao.insertTopic(
+                TopicEntity(
+                    topicId = topicId,
+                    topicLabel = topicLabel,
+                    createdAt = createdAt,
+                    lastActiveAt = lastActiveAt,
+                    topicStatus = status
+                )
+            )
+        }
+    }
+
+    suspend fun clearTopics() {
+        topicDao?.clearAllTopics()
     }
 
     suspend fun recordInteraction(
