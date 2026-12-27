@@ -1157,24 +1157,26 @@ class MyraCore(
         logDiagnostic("CHALLENGE", "Executing autonomous multi-step challenge workflow (6+ steps)...")
         val steps = mutableListOf<com.example.models.ExecutionStep>()
 
-        // Step 1: Open Chrome
+        // Step 1: Open Chrome and verify that Chrome actually reaches the foreground.
         steps.add(com.example.models.ExecutionStep(stepId = 1, action = "OPEN_APP", target = "Chrome"))
         val launchAppRes = appLauncher.launchAppByPackage(AppLauncher.PKG_CHROME)
-        delay(1000L)
+        val chromeForegroundAfterLaunch = launchAppRes.success &&
+            screenControlEngine.waitForPackage(AppLauncher.PKG_CHROME, timeoutMs = 3000L)
         steps[0] = steps[0].copy(
-            status = if (launchAppRes.success) RequestState.ACTION_SUCCEEDED else RequestState.STEP_FAILED,
+            status = if (chromeForegroundAfterLaunch) RequestState.ACTION_SUCCEEDED else RequestState.STEP_FAILED,
             completedAt = System.currentTimeMillis(),
-            verification = launchAppRes.success
+            verification = chromeForegroundAfterLaunch
         )
 
-        // Step 2: Open Safe URL
+        // Step 2: Open the safe URL and verify the browser is still in the foreground.
         steps.add(com.example.models.ExecutionStep(stepId = 2, action = "OPEN_URL", target = "https://www.google.com"))
         val openUrlRes = appLauncher.openUrl("https://www.google.com")
-        delay(1500L)
+        val pageOpenedInChrome = openUrlRes.success &&
+            screenControlEngine.waitForPackage(AppLauncher.PKG_CHROME, timeoutMs = 4000L)
         steps[1] = steps[1].copy(
-            status = if (openUrlRes.success) RequestState.ACTION_SUCCEEDED else RequestState.STEP_FAILED,
+            status = if (pageOpenedInChrome) RequestState.ACTION_SUCCEEDED else RequestState.STEP_FAILED,
             completedAt = System.currentTimeMillis(),
-            verification = openUrlRes.success
+            verification = pageOpenedInChrome
         )
 
         // Step 3: Read Screen
