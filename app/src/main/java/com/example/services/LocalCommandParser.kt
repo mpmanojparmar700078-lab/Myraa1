@@ -877,7 +877,6 @@ class LocalCommandParser {
             }
         }
 
-        // Clean extraction of query
         var query = original
 
         // Strip any meta instruction phrases if combined (e.g. "main chahta hu tum khud...")

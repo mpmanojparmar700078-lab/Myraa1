@@ -128,8 +128,6 @@ fun AssistantScreen(
             } catch (e: Exception) {
                 // Ignore
             }
-        } else {
-            showPermissionsDialog = true
         }
     }
 
@@ -245,7 +243,7 @@ fun AssistantScreen(
                         Icon(
                             imageVector = Icons.Default.AccessibilityNew,
                             contentDescription = "Accessibility & Permissions",
-                            tint = if (!isAccessibilityEnabled || !isMicGranted) MaterialTheme.colorScheme.error else Emerald500
+                            tint = if (!isAccessibilityEnabled) MaterialTheme.colorScheme.error else Emerald500
                         )
                     }
                     IconButton(
@@ -411,7 +409,7 @@ fun AssistantScreen(
                 .padding(innerPadding)
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
-                if (!isAccessibilityEnabled || !isMicGranted) {
+                if (!isAccessibilityEnabled) {
                     Surface(
                         color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.9f),
                         shape = RoundedCornerShape(12.dp),
@@ -433,9 +431,7 @@ fun AssistantScreen(
                             Spacer(modifier = Modifier.width(8.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = if (!isAccessibilityEnabled && !isMicGranted) "एक्सेसिबिलिटी और माइक अनुमति आवश्यक है"
-                                    else if (!isAccessibilityEnabled) "एक्सेसिबिलिटी सर्विस चालू नहीं है"
-                                    else "माइक्रोफोन अनुमति आवश्यक है",
+                                    text = "एक्सेसिबिलिटी सर्विस चालू नहीं है",
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 12.sp,
                                     color = MaterialTheme.colorScheme.onErrorContainer
