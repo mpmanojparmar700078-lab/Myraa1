@@ -877,12 +877,7 @@ class LocalCommandParser {
             }
         }
 
-        // A leading acknowledgement is conversational context, not a YouTube query.
-        // Example: "haan aur YouTube search karo" means open YouTube search, not search for "haan".
-        var query = original.replace(
-            Regex("(?i)^\\s*(haan?|haa|yes|yep)\\s+(aur|or|and)\\s+"),
-            ""
-        )
+        var query = original
 
         // Strip any meta instruction phrases if combined (e.g. "main chahta hu tum khud...")
         query = stripMetaWords(query)
